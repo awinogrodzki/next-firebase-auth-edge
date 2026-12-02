@@ -1,6 +1,7 @@
 import type {NextRequest} from 'next/server';
 import {NextResponse} from 'next/server';
 import {
+  REFRESH_TOKEN_HEADER_NAME,
   SetAuthCookiesOptions,
   appendAuthCookies,
   refreshCredentials,
@@ -18,13 +19,19 @@ declare module 'next/server' {
   }
 }
 
+const mockGetCustomIdAndRefreshTokens = jest.fn();
+const mockGetIdAndRefreshTokensFromRefreshToken = jest.fn();
+
 jest.mock('../../auth/index.js', () => ({
   getFirebaseAuth: () => ({
     handleTokenRefresh: () => ({
       idToken: 'TEST_ID_TOKEN',
       refreshToken: 'TEST_REFRESH_TOKEN',
       customToken: 'TEST_CUSTOM_TOKEN'
-    })
+    }),
+    getCustomIdAndRefreshTokens: mockGetCustomIdAndRefreshTokens,
+    getIdAndRefreshTokensFromRefreshToken:
+      mockGetIdAndRefreshTokensFromRefreshToken
   })
 }));
 
@@ -379,5 +386,71 @@ describe('cookies', () => {
     expect(MOCK_RESPONSE.headers.get).toHaveBeenCalledWith(
       'Next-Authorization'
     );
+  });
+
+  describe('setAuthCookies', () => {
+    beforeEach(() => {
+      mockGetCustomIdAndRefreshTokens.mockReset();
+      mockGetIdAndRefreshTokensFromRefreshToken.mockReset();
+    });
+
+    it('seeds session from client refresh token without minting a custom token', async () => {
+      mockGetIdAndRefreshTokensFromRefreshToken.mockResolvedValue({
+        idToken: 'TEST_ID_TOKEN',
+        refreshToken: 'TEST_REFRESH_TOKEN',
+        decodedIdToken: {uid: 'test-uid'}
+      });
+      const headers = new Headers({
+        'Next-Authorization': 'Bearer CLIENT_ID_TOKEN',
+        [REFRESH_TOKEN_HEADER_NAME]: 'CLIENT_REFRESH_TOKEN',
+        'X-Firebase-AppCheck': 'APP_CHECK_TOKEN'
+      });
+
+      const response = await setAuthCookies(headers, {
+        ...MOCK_OPTIONS,
+        enableCustomToken: false,
+        enableMultipleCookies: true
+      });
+
+      expect(mockGetIdAndRefreshTokensFromRefreshToken).toHaveBeenCalledWith(
+        'CLIENT_ID_TOKEN',
+        'CLIENT_REFRESH_TOKEN',
+        {referer: '', enableCustomToken: false}
+      );
+      expect(mockGetCustomIdAndRefreshTokens).not.toHaveBeenCalled();
+      expect(response.status).toBe(200);
+      expect(response.headers.getSetCookie()).toEqual(
+        expect.arrayContaining([
+          'TestCookie.id=TEST_ID_TOKEN; Max-Age=123; Path=/test-path; SameSite=Lax',
+          'TestCookie.refresh=TEST_REFRESH_TOKEN; Max-Age=123; Path=/test-path; SameSite=Lax'
+        ])
+      );
+    });
+
+    it('mints a custom token when client refresh token is not provided', async () => {
+      mockGetCustomIdAndRefreshTokens.mockResolvedValue({
+        idToken:
+          'eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJ0ZXN0LXVpZCJ9.',
+        refreshToken: 'TEST_REFRESH_TOKEN',
+        customToken: 'TEST_CUSTOM_TOKEN'
+      });
+      const headers = new Headers({
+        'Next-Authorization': 'Bearer CLIENT_ID_TOKEN',
+        'X-Firebase-AppCheck': 'APP_CHECK_TOKEN'
+      });
+
+      const response = await setAuthCookies(headers, MOCK_OPTIONS);
+
+      expect(mockGetCustomIdAndRefreshTokens).toHaveBeenCalledWith(
+        'CLIENT_ID_TOKEN',
+        {
+          appCheckToken: 'APP_CHECK_TOKEN',
+          referer: '',
+          dynamicCustomClaimsKeys: undefined
+        }
+      );
+      expect(mockGetIdAndRefreshTokensFromRefreshToken).not.toHaveBeenCalled();
+      expect(response.status).toBe(200);
+    });
   });
 });

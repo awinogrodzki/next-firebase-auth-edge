@@ -1,6 +1,7 @@
 import {decodeJwt} from 'jose';
 import type {Credential, FirebaseAccessToken} from './credential.js';
-import {getFirebaseAuth} from './index.js';
+import {AuthErrorCode, getFirebaseAuth} from './index.js';
+import {createEmulatorToken} from './jwt/crypto-signer.js';
 
 const SERVICE_ACCOUNT_EMAIL =
   'workload-identity@test-project.iam.gserviceaccount.com';
@@ -97,5 +98,146 @@ describe('getFirebaseAuth', () => {
 
     expect(getAccessToken).toHaveBeenCalled();
     expect(fetchMock.mock.calls[0][0]).toBe(SIGN_BLOB_URL);
+  });
+});
+
+describe('getIdAndRefreshTokensFromRefreshToken', () => {
+  const actualFetch = global.fetch;
+  const actualEmulatorHost = process.env.FIREBASE_AUTH_EMULATOR_HOST;
+  let fetchMock: jest.Mock;
+
+  const createIdToken = (uid: string, tenant?: string) => {
+    const now = Math.floor(Date.now() / 1000);
+
+    return createEmulatorToken({
+      iss: 'https://securetoken.google.com/test-project',
+      aud: 'test-project',
+      sub: uid,
+      iat: now,
+      exp: now + 3600,
+      auth_time: now,
+      firebase: {
+        sign_in_provider: 'password',
+        identities: {},
+        ...(tenant ? {tenant} : {})
+      }
+    });
+  };
+
+  const mockRefreshResponse = (idToken: string) => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          id_token: idToken,
+          refresh_token: 'NEW_REFRESH_TOKEN'
+        })
+      )
+    );
+  };
+
+  beforeEach(() => {
+    jest.restoreAllMocks();
+    process.env.FIREBASE_AUTH_EMULATOR_HOST = 'localhost:9099';
+    fetchMock = jest.fn();
+    global.fetch = fetchMock as typeof fetch;
+  });
+
+  afterEach(() => {
+    global.fetch = actualFetch;
+
+    if (actualEmulatorHost === undefined) {
+      delete process.env.FIREBASE_AUTH_EMULATOR_HOST;
+    } else {
+      process.env.FIREBASE_AUTH_EMULATOR_HOST = actualEmulatorHost;
+    }
+  });
+
+  it('exchanges the refresh token without signing a custom token', async () => {
+    const getAccessToken = jest.spyOn(
+      CustomCredential.prototype,
+      'getAccessToken'
+    );
+    const refreshedIdToken = createIdToken('test-uid');
+    mockRefreshResponse(refreshedIdToken);
+
+    const {getIdAndRefreshTokensFromRefreshToken} = getFirebaseAuth({
+      credential: new CustomCredential(),
+      apiKey: 'API_KEY'
+    });
+
+    const tokens = await getIdAndRefreshTokensFromRefreshToken(
+      createIdToken('test-uid'),
+      'CLIENT/REFRESH+TOKEN'
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const [url, init] = fetchMock.mock.calls[0];
+
+    expect(url).toBe(
+      'http://localhost:9099/securetoken.googleapis.com/v1/token?key=API_KEY'
+    );
+    expect(init.body).toBe(
+      `grant_type=refresh_token&refresh_token=${encodeURIComponent(
+        'CLIENT/REFRESH+TOKEN'
+      )}`
+    );
+    expect(getAccessToken).not.toHaveBeenCalled();
+    expect(tokens.idToken).toBe(refreshedIdToken);
+    expect(tokens.refreshToken).toBe('NEW_REFRESH_TOKEN');
+    expect(tokens.decodedIdToken.uid).toBe('test-uid');
+    expect(tokens.customToken).toBeUndefined();
+  });
+
+  it('rejects a refresh token that belongs to a different user', async () => {
+    mockRefreshResponse(createIdToken('other-uid'));
+
+    const {getIdAndRefreshTokensFromRefreshToken} = getFirebaseAuth({
+      credential: new CustomCredential(),
+      apiKey: 'API_KEY'
+    });
+
+    await expect(
+      getIdAndRefreshTokensFromRefreshToken(
+        createIdToken('test-uid'),
+        'CLIENT_REFRESH_TOKEN'
+      )
+    ).rejects.toMatchObject({code: AuthErrorCode.INVALID_CREDENTIAL});
+  });
+
+  it('rejects a refresh token that belongs to a different tenant', async () => {
+    mockRefreshResponse(createIdToken('test-uid', 'tenant-b'));
+
+    const {getIdAndRefreshTokensFromRefreshToken} = getFirebaseAuth({
+      credential: new CustomCredential(),
+      apiKey: 'API_KEY'
+    });
+
+    await expect(
+      getIdAndRefreshTokensFromRefreshToken(
+        createIdToken('test-uid', 'tenant-a'),
+        'CLIENT_REFRESH_TOKEN'
+      )
+    ).rejects.toMatchObject({code: AuthErrorCode.INVALID_CREDENTIAL});
+  });
+
+  it('does not exchange the refresh token if the ID token is invalid', async () => {
+    const {getIdAndRefreshTokensFromRefreshToken} = getFirebaseAuth({
+      credential: new CustomCredential(),
+      apiKey: 'API_KEY'
+    });
+
+    const invalidIdToken = createEmulatorToken({
+      iss: 'https://securetoken.google.com/other-project',
+      sub: 'test-uid'
+    });
+
+    await expect(
+      getIdAndRefreshTokensFromRefreshToken(
+        invalidIdToken,
+        'CLIENT_REFRESH_TOKEN'
+      )
+    ).rejects.toMatchObject({code: AuthErrorCode.INVALID_ARGUMENT});
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });
