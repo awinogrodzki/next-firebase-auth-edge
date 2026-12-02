@@ -311,6 +311,7 @@ export interface GetCustomIdAndRefreshTokensOptions {
   appCheckToken?: string;
   referer?: string;
   dynamicCustomClaimsKeys?: string[];
+  checkRevoked?: boolean;
 }
 
 interface AuthOptions {
@@ -521,7 +522,8 @@ function getAuth(options: AuthOptions) {
     customTokensOptions: GetCustomIdAndRefreshTokensOptions = DEFAULT_VERIFY_OPTIONS
   ): Promise<CustomTokens> {
     const decodedToken = await verifyIdToken(idToken, {
-      referer: customTokensOptions.referer
+      referer: customTokensOptions.referer,
+      checkRevoked: customTokensOptions.checkRevoked
     });
 
     const customClaims = filterStandardClaims(decodedToken);

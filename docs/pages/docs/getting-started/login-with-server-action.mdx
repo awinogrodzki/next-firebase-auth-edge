@@ -6,6 +6,8 @@ You can follow the official `firebase/auth` [guide](https://firebase.google.com/
 
 The `refreshCookiesWithIdToken` method updates browser cookies with the latest authenticated credentials based on the `idToken`. This method works with **Server Actions** and **Middleware**. After performing Firebase operations in a Server Action, you can use this method to refresh the browser cookies with updated credentials.
 
+Set the optional `checkRevoked` option to `true` to also check whether the token was revoked or the user disabled before issuing cookies. If the check fails, the method throws an `AuthError` with code `TOKEN_REVOKED`, `USER_DISABLED` or `USER_NOT_FOUND`. It defaults to `false`.
+
 ## Example loginAction and LoginPage
 
 **Note for Vercel users:** The `firebase/auth` library isn't fully compatible with **Vercel** environments when used inside Server Actions.
