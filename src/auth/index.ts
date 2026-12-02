@@ -314,6 +314,11 @@ export interface GetCustomIdAndRefreshTokensOptions {
   checkRevoked?: boolean;
 }
 
+export interface GetIdAndRefreshTokensFromRefreshTokenOptions {
+  referer?: string;
+  enableCustomToken?: boolean;
+}
+
 interface AuthOptions {
   credential: Credential;
   apiKey: string;
@@ -558,6 +563,35 @@ function getAuth(options: AuthOptions) {
     };
   }
 
+  async function getIdAndRefreshTokensFromRefreshToken(
+    idToken: string,
+    refreshToken: string,
+    tokensOptions: GetIdAndRefreshTokensFromRefreshTokenOptions = DEFAULT_VERIFY_OPTIONS
+  ): Promise<TokenSet> {
+    const decodedToken = await verifyIdToken(idToken, {
+      referer: tokensOptions.referer
+    });
+
+    const tokens = await handleTokenRefresh(refreshToken, {
+      referer: tokensOptions.referer,
+      enableCustomToken: tokensOptions.enableCustomToken
+    });
+
+    if (
+      tokens.decodedIdToken.uid !== decodedToken.uid ||
+      tokens.decodedIdToken.firebase?.tenant !== decodedToken.firebase?.tenant
+    ) {
+      throw new AuthError(
+        AuthErrorCode.INVALID_CREDENTIAL,
+        'Provided refresh token does not belong to the user identified by the provided ID token'
+      );
+    }
+
+    debug('Exchanged client refresh token for ID and refresh tokens');
+
+    return tokens;
+  }
+
   async function deleteUser(uid: string): Promise<void> {
     await authRequestHandler.deleteAccount(uid);
   }
@@ -614,6 +648,7 @@ function getAuth(options: AuthOptions) {
     verifyIdToken,
     createCustomToken,
     getCustomIdAndRefreshTokens,
+    getIdAndRefreshTokensFromRefreshToken,
     handleTokenRefresh,
     deleteUser,
     setCustomUserClaims,
