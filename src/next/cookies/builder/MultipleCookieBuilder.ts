@@ -1,5 +1,8 @@
 import {base64url} from 'jose';
-import {ParsedCookies} from '../../../auth/custom-token/index.js';
+import {
+  ParsedCookies,
+  serializeMetadata
+} from '../../../auth/custom-token/index.js';
 import {RotatingCredential} from '../../../auth/rotating-credential.js';
 import {Cookie, CookieBuilder} from './CookieBuilder.js';
 
@@ -36,10 +39,12 @@ export class MultipleCookieBuilder<Metadata extends object>
       });
     }
 
-    if (value.metadata && Object.keys(value.metadata).length > 0) {
+    const serializedMetadata = serializeMetadata(value.metadata);
+
+    if (serializedMetadata) {
       result.push({
         name: `${this.cookieName}.metadata`,
-        value: base64url.encode(JSON.stringify(value.metadata))
+        value: base64url.encode(serializedMetadata)
       });
     }
 

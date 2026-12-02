@@ -1,3 +1,5 @@
+import {MultipleCookiesParser} from '../parser/MultipleCookiesParser.js';
+import {ObjectCookiesProvider} from '../parser/ObjectCookiesProvider.js';
 import {MultipleCookieBuilder} from './MultipleCookieBuilder.js';
 
 describe('MultipleCookieBuilder', () => {
@@ -89,4 +91,62 @@ describe('MultipleCookieBuilder', () => {
       }
     ]);
   });
+
+  it('should skip metadata cookie if metadata contains only undefined values', async () => {
+    const builder = new MultipleCookieBuilder('TestCookie', ['secret']);
+
+    expect(
+      await builder.buildCookies({
+        idToken: 'id-token',
+        refreshToken: 'refresh-token',
+        metadata: {foo: undefined}
+      })
+    ).toEqual([
+      {
+        name: 'TestCookie.id',
+        value: 'id-token'
+      },
+      {
+        name: 'TestCookie.refresh',
+        value: 'refresh-token'
+      },
+      {
+        name: 'TestCookie.sig',
+        value: 'g-7yXxxJfMmzsR7BqkJjguoUWsOqCTGz2AndxjJBrkw'
+      }
+    ]);
+  });
+
+  it.each([
+    {},
+    {foo: undefined},
+    {foo: 'bar', baz: undefined},
+    {nested: {foo: undefined}, date: new Date(0)}
+  ])(
+    'should build cookies that can be parsed back with metadata %p',
+    async (metadata) => {
+      const builder = new MultipleCookieBuilder<object>('TestCookie', [
+        'secret'
+      ]);
+      const cookies = await builder.buildCookies({
+        idToken: 'id-token',
+        refreshToken: 'refresh-token',
+        customToken: 'custom-token',
+        metadata
+      });
+      const provider = new ObjectCookiesProvider(
+        Object.fromEntries(cookies.map(({name, value}) => [name, value]))
+      );
+      const parser = new MultipleCookiesParser(provider, 'TestCookie', [
+        'secret'
+      ]);
+
+      expect(await parser.parseCookies()).toEqual({
+        idToken: 'id-token',
+        refreshToken: 'refresh-token',
+        customToken: 'custom-token',
+        metadata: JSON.parse(JSON.stringify(metadata))
+      });
+    }
+  );
 });
