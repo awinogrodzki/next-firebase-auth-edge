@@ -53,6 +53,24 @@ export default async function ServerComponentExample() {
 }
 ```
 
+### How `getTokens` validates credentials
+
+To keep Server Components fast, `getTokens` does not make any network requests. It relies on [Authentication Middleware](/docs/usage/middleware) to verify and refresh the credentials before the request reaches your Server Component. `getTokens` only:
+
+1. Verifies the cookie signature using `cookieSignatureKeys`, ensuring the cookie was issued by `authMiddleware`
+2. Checks the expiration time (`exp` claim) of the ID token stored in the cookie and returns `null` if the token has expired
+
+As a consequence:
+
+- `authMiddleware` should run for **every** request that reads the credentials using `getTokens`, including pages that invoke [Server Actions](https://nextjs.org/docs/app/building-your-application/data-fetching/server-actions-and-mutations). Make sure your middleware `matcher` covers those routes. ID tokens are valid for one hour, so if `authMiddleware` does not run for a request, `getTokens` will return `null` once the token stored in the cookie expires, even though the user is still signed in.
+- `getTokens` does not check whether the token has been revoked (e.g. because the user was disabled, deleted or changed their password). `authMiddleware` performs that check only if you pass `checkRevoked: true` option. For sensitive operations, you can verify the token explicitly using `verifyIdToken` from [getFirebaseAuth](/docs/usage/advanced-usage):
+
+```tsx
+const {verifyIdToken} = getFirebaseAuth({serviceAccount, apiKey});
+
+await verifyIdToken(tokens.token, {checkRevoked: true});
+```
+
 ### Required Options
 
 | Name                | Description                                                                                                                                                                                                          |
