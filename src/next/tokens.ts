@@ -1,5 +1,5 @@
 import type {CookieSerializeOptions} from 'cookie';
-import {decodeJwt} from 'jose';
+import {decodeJwt, JWTPayload} from 'jose';
 import {NextApiRequest} from 'next';
 import type {ReadonlyRequestCookies} from 'next/dist/server/web/spec-extension/adapters/request-cookies';
 import type {RequestCookies} from 'next/dist/server/web/spec-extension/cookies';
@@ -44,6 +44,43 @@ export function getRequestCookiesTokens<Metadata extends object>(
   return parser.parseCookies();
 }
 
+function isIdTokenExpired(payload: JWTPayload, currentDate = new Date()) {
+  if (typeof payload.exp !== 'number') {
+    return true;
+  }
+
+  return Math.floor(currentDate.getTime() / 1000) >= payload.exp;
+}
+
+/**
+ * Cookie signature guarantees that the tokens were issued by `authMiddleware`,
+ * but it does not guarantee that the ID token is still valid. Expired ID token
+ * means that `authMiddleware` did not run (and refresh the credentials) for the
+ * current request, so we treat such credentials as missing.
+ */
+function mapParsedCookiesToTokens<Metadata extends object>(
+  tokens: ParsedCookies<Metadata>
+): Tokens<Metadata> | null {
+  const payload = decodeJwt(tokens.idToken);
+
+  if (isIdTokenExpired(payload)) {
+    debug(
+      'ID token extracted from cookies has expired. Make sure `authMiddleware` runs for this request to refresh the credentials',
+      {
+        exp: payload.exp
+      }
+    );
+    return null;
+  }
+
+  return {
+    token: tokens.idToken,
+    decodedToken: mapJwtPayloadToDecodedIdToken(payload),
+    customToken: tokens.customToken,
+    metadata: tokens.metadata
+  };
+}
+
 export async function getTokens<Metadata extends object>(
   cookies: RequestCookies | ReadonlyRequestCookies,
   options: GetTokensOptions
@@ -59,14 +96,8 @@ export async function getTokens<Metadata extends object>(
   try {
     const tokens = await getRequestCookiesTokens<Metadata>(cookies, options);
     debug('getTokens: Tokens successfully extracted from cookies');
-    const payload = decodeJwt(tokens.idToken);
 
-    return {
-      token: tokens.idToken,
-      decodedToken: mapJwtPayloadToDecodedIdToken(payload),
-      customToken: tokens.customToken,
-      metadata: tokens.metadata
-    };
+    return mapParsedCookiesToTokens(tokens);
   } catch (error: unknown) {
     if (isInvalidTokenError(error)) {
       debug(
@@ -99,14 +130,8 @@ export async function getApiRequestTokens<Metadata extends object>(
 ): Promise<Tokens<Metadata> | null> {
   try {
     const tokens = await getCookiesTokens<Metadata>(request.cookies, options);
-    const payload = decodeJwt(tokens.idToken);
 
-    return {
-      token: tokens.idToken,
-      decodedToken: mapJwtPayloadToDecodedIdToken(payload),
-      customToken: tokens.customToken,
-      metadata: tokens.metadata
-    };
+    return mapParsedCookiesToTokens(tokens);
   } catch (error: unknown) {
     if (isInvalidTokenError(error)) {
       return null;
@@ -126,14 +151,8 @@ export async function getTokensFromObject<Metadata extends object>(
 ): Promise<Tokens<Metadata> | null> {
   try {
     const tokens = await getCookiesTokens<Metadata>(cookies, options);
-    const payload = decodeJwt(tokens.idToken);
 
-    return {
-      token: tokens.idToken,
-      decodedToken: mapJwtPayloadToDecodedIdToken(payload),
-      customToken: tokens.customToken,
-      metadata: tokens.metadata
-    };
+    return mapParsedCookiesToTokens(tokens);
   } catch (error: unknown) {
     if (isInvalidTokenError(error)) {
       return null;
