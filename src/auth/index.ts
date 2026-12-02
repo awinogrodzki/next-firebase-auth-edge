@@ -32,26 +32,7 @@ export type {
   ServiceAccount
 } from './credential.js';
 
-const getCustomTokenEndpoint = (apiKey: string) => {
-  if (useEmulator() && process.env.FIREBASE_AUTH_EMULATOR_HOST) {
-    let protocol = 'http://';
-    if (
-      (process.env.FIREBASE_AUTH_EMULATOR_HOST as string).startsWith('http://')
-    ) {
-      protocol = '';
-    }
-    return `${protocol}${process.env
-      .FIREBASE_AUTH_EMULATOR_HOST!}/identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken?key=${apiKey}`;
-  }
-
-  return `https://identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken?key=${apiKey}`;
-};
-
-const getSignUpEndpoint = (apiKey: string) => {
-  return `https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=${apiKey}`;
-};
-
-const getRefreshTokenEndpoint = (apiKey: string) => {
+const getGoogleApiEndpoint = (host: string, path: string, apiKey: string) => {
   if (useEmulator() && process.env.FIREBASE_AUTH_EMULATOR_HOST) {
     let protocol = 'http://';
     if (
@@ -61,11 +42,28 @@ const getRefreshTokenEndpoint = (apiKey: string) => {
     }
 
     return `${protocol}${process.env
-      .FIREBASE_AUTH_EMULATOR_HOST!}/securetoken.googleapis.com/v1/token?key=${apiKey}`;
+      .FIREBASE_AUTH_EMULATOR_HOST!}/${host}${path}?key=${apiKey}`;
   }
 
-  return `https://securetoken.googleapis.com/v1/token?key=${apiKey}`;
+  return `https://${host}${path}?key=${apiKey}`;
 };
+
+const getCustomTokenEndpoint = (apiKey: string) =>
+  getGoogleApiEndpoint(
+    'identitytoolkit.googleapis.com',
+    '/v1/accounts:signInWithCustomToken',
+    apiKey
+  );
+
+const getSignUpEndpoint = (apiKey: string) =>
+  getGoogleApiEndpoint(
+    'identitytoolkit.googleapis.com',
+    '/v1/accounts:signUp',
+    apiKey
+  );
+
+const getRefreshTokenEndpoint = (apiKey: string) =>
+  getGoogleApiEndpoint('securetoken.googleapis.com', '/v1/token', apiKey);
 
 interface CustomTokenToIdAndRefreshTokensOptions {
   tenantId?: string;
@@ -147,7 +145,15 @@ export async function createAnonymousAccount(
     body: JSON.stringify(body)
   });
 
-  return (await createResponse.json()) as AnonymousTokens;
+  const createResponseJSON = await createResponse.json();
+
+  if (!createResponse.ok) {
+    throw new Error(
+      `Problem creating an anonymous account: ${JSON.stringify(createResponseJSON)}`
+    );
+  }
+
+  return createResponseJSON as AnonymousTokens;
 }
 
 interface ErrorResponse {
