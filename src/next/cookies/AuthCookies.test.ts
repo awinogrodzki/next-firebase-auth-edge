@@ -296,6 +296,63 @@ describe('AuthCookies', () => {
         'TestCookie.sig=g-7yXxxJfMmzsR7BqkJjguoUWsOqCTGz2AndxjJBrkw; Max-Age=1036800; Path=/; Expires=Thu, 26 Sep 2024 18:04:30 GMT; HttpOnly; Secure; SameSite=Lax'
       );
     });
+
+    it('should set multiple cookies and remove stale metadata cookie if metadata is empty', async () => {
+      const provider = new ObjectCookiesProvider({
+        'TestCookie.id': 'old-id-token',
+        'TestCookie.refresh': 'old-refresh-token',
+        'TestCookie.custom': 'old-custom-token',
+        'TestCookie.metadata': 'eyJmb28iOiJiYXIifQ',
+        'TestCookie.sig': 'old-signature'
+      });
+      const cookies = new AuthCookies(provider, {
+        ...setAuthCookiesOptions,
+        enableMultipleCookies: true
+      });
+      const headers = {append: jest.fn()} as unknown as Headers;
+
+      await cookies.setAuthHeaders(mockTokens, headers);
+
+      expect(headers.append).toHaveBeenCalledTimes(5);
+      expect(headers.append).toHaveBeenNthCalledWith(
+        1,
+        'Set-Cookie',
+        'TestCookie.metadata=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; Secure; SameSite=Lax'
+      );
+      expect(headers.append).toHaveBeenCalledWith(
+        'Set-Cookie',
+        'TestCookie.sig=QupyAMaPmI6d90CqB0lvec5Q517onmUvXEk6bONTQM0; Max-Age=1036800; Path=/; Expires=Thu, 26 Sep 2024 18:04:30 GMT; HttpOnly; Secure; SameSite=Lax'
+      );
+    });
+
+    it('should not remove metadata cookie if it is going to be overwritten', async () => {
+      const provider = new ObjectCookiesProvider({
+        'TestCookie.id': 'old-id-token',
+        'TestCookie.refresh': 'old-refresh-token',
+        'TestCookie.metadata': 'eyJmb28iOiJvbGQifQ',
+        'TestCookie.sig': 'old-signature'
+      });
+      const cookies = new AuthCookies<{foo: string}>(provider, {
+        ...setAuthCookiesOptions,
+        enableMultipleCookies: true
+      } as SetAuthCookiesOptions<{foo: string}>);
+      const headers = {append: jest.fn()} as unknown as Headers;
+
+      await cookies.setAuthHeaders(
+        {...mockTokens, metadata: {foo: 'bar'}},
+        headers
+      );
+
+      expect(headers.append).toHaveBeenCalledTimes(5);
+      expect(headers.append).not.toHaveBeenCalledWith(
+        'Set-Cookie',
+        'TestCookie.metadata=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; Secure; SameSite=Lax'
+      );
+      expect(headers.append).toHaveBeenCalledWith(
+        'Set-Cookie',
+        'TestCookie.metadata=eyJmb28iOiJiYXIifQ; Max-Age=1036800; Path=/; Expires=Thu, 26 Sep 2024 18:04:30 GMT; HttpOnly; Secure; SameSite=Lax'
+      );
+    });
   });
 
   describe('cookies', () => {

@@ -1,5 +1,11 @@
 import {errors} from 'jose';
-import {CustomJWTPayload, createCustomJWT, verifyCustomJWT} from '.';
+import {
+  CustomJWTPayload,
+  createCustomJWT,
+  createCustomSignature,
+  serializeMetadata,
+  verifyCustomJWT
+} from '.';
 
 describe('custom jwt', () => {
   const secret = 'very-secure-secret';
@@ -27,5 +33,37 @@ describe('custom jwt', () => {
     return expect(() =>
       verifyCustomJWT(jwt, 'invalid-secret')
     ).rejects.toBeInstanceOf(errors.JWSSignatureVerificationFailed);
+  });
+});
+
+describe('serializeMetadata', () => {
+  it.each([undefined, {}, {foo: undefined}])(
+    'returns undefined for empty metadata %p',
+    (metadata) => {
+      expect(serializeMetadata(metadata)).toBeUndefined();
+    }
+  );
+
+  it('returns serialized metadata', () => {
+    expect(serializeMetadata({foo: 'bar', baz: undefined})).toEqual(
+      '{"foo":"bar"}'
+    );
+  });
+});
+
+describe('custom signature', () => {
+  const tokens = {
+    idToken: 'id-token',
+    refreshToken: 'refresh-token',
+    customToken: 'custom-token'
+  };
+
+  it('creates the same signature for metadata that serializes to an empty object', async () => {
+    expect(
+      await createCustomSignature(
+        {...tokens, metadata: {foo: undefined}},
+        'secret'
+      )
+    ).toEqual(await createCustomSignature({...tokens, metadata: {}}, 'secret'));
   });
 });

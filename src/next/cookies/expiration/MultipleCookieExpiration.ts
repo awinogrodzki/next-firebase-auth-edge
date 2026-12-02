@@ -23,6 +23,17 @@ export class MultipleCookieExpiration implements CookieExpiration {
     this.setter.setCookies(cookies, getExpiredSerializeOptions(options));
   }
 
+  expireMetadataCookie(options: CookieSerializeOptions) {
+    const cookies: Cookie[] = [
+      {
+        name: `${this.cookieName}.metadata`,
+        value: ''
+      }
+    ];
+
+    this.setter.setCookies(cookies, getExpiredSerializeOptions(options));
+  }
+
   expireCookies(options: CookieSerializeOptions): void {
     const cookies: Cookie[] = [
       {
