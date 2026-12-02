@@ -34,16 +34,24 @@ export async function appendAuthCookies<Metadata extends object>(
   await authCookies.setAuthHeaders(value, response.headers);
 }
 
+/**
+ * Optional login request header carrying the Firebase refresh token held by the client
+ * (e.g. `user.refreshToken` in Firebase Web SDK). When present, the session is seeded by
+ * exchanging this refresh token instead of minting a service-account-signed custom token.
+ */
+export const REFRESH_TOKEN_HEADER_NAME = 'X-Firebase-Refresh-Token';
+
 export async function setAuthCookies<Metadata extends object>(
   headers: Headers,
   options: SetAuthCookiesOptions<Metadata>
 ): Promise<NextResponse> {
-  const {getCustomIdAndRefreshTokens} = getFirebaseAuth({
-    credential: options.credential,
-    serviceAccount: options.serviceAccount,
-    apiKey: options.apiKey,
-    tenantId: options.tenantId
-  });
+  const {getCustomIdAndRefreshTokens, getIdAndRefreshTokensFromRefreshToken} =
+    getFirebaseAuth({
+      credential: options.credential,
+      serviceAccount: options.serviceAccount,
+      apiKey: options.apiKey,
+      tenantId: options.tenantId
+    });
   const authHeader = options.authorizationHeaderName ?? 'Authorization';
   const token = headers.get(authHeader)?.split(' ')[1] ?? '';
 
@@ -59,24 +67,38 @@ export async function setAuthCookies<Metadata extends object>(
     return response;
   }
 
-  const appCheckToken = headers.get('X-Firebase-AppCheck') ?? undefined;
   const referer = getReferer(headers) ?? '';
+  const clientRefreshToken = headers.get(REFRESH_TOKEN_HEADER_NAME);
 
-  const customTokens = await getCustomIdAndRefreshTokens(token, {
-    appCheckToken,
-    referer,
-    dynamicCustomClaimsKeys: options.dynamicCustomClaimsKeys
-  });
+  let tokens: TokenSet;
 
-  debug('Successfully generated custom tokens');
+  if (clientRefreshToken) {
+    tokens = await getIdAndRefreshTokensFromRefreshToken(
+      token,
+      clientRefreshToken,
+      {referer, enableCustomToken: options.enableCustomToken}
+    );
 
-  const decodedIdToken = mapJwtPayloadToDecodedIdToken(
-    decodeJwt(customTokens.idToken)
-  );
-  const metadata = await getMetadataInternal(
-    {...customTokens, decodedIdToken},
-    options
-  );
+    debug('Successfully exchanged client refresh token');
+  } else {
+    const appCheckToken = headers.get('X-Firebase-AppCheck') ?? undefined;
+    const customTokens = await getCustomIdAndRefreshTokens(token, {
+      appCheckToken,
+      referer,
+      dynamicCustomClaimsKeys: options.dynamicCustomClaimsKeys
+    });
+
+    debug('Successfully generated custom tokens');
+
+    tokens = {
+      ...customTokens,
+      decodedIdToken: mapJwtPayloadToDecodedIdToken(
+        decodeJwt(customTokens.idToken)
+      )
+    };
+  }
+
+  const metadata = await getMetadataInternal(tokens, options);
 
   const response = new NextResponse(JSON.stringify({success: true}), {
     status: 200,
@@ -86,7 +108,12 @@ export async function setAuthCookies<Metadata extends object>(
   await appendAuthCookies(
     headers,
     response,
-    {...customTokens, metadata},
+    {
+      idToken: tokens.idToken,
+      refreshToken: tokens.refreshToken,
+      customToken: tokens.customToken,
+      metadata
+    },
     options
   );
 
