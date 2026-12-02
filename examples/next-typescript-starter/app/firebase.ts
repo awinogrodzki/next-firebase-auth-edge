@@ -1,29 +1,29 @@
-import admin from 'firebase-admin';
+import {cert, getApps, initializeApp} from 'firebase-admin/app';
 import {authConfig} from '../config/server-config';
 
-const initializeApp = () => {
+const initializeAdminApp = () => {
   if (!authConfig.serviceAccount) {
-    return admin.initializeApp();
+    return initializeApp();
   }
 
   // Don't use real credentials with Firebase Emulator https://firebase.google.com/docs/emulator-suite/connect_auth#admin_sdks
   if (process.env.FIREBASE_AUTH_EMULATOR_HOST) {
-    return admin.initializeApp({
+    return initializeApp({
       projectId: authConfig.serviceAccount.projectId
     });
   }
 
-  return admin.initializeApp({
-    credential: admin.credential.cert(authConfig.serviceAccount)
+  return initializeApp({
+    credential: cert(authConfig.serviceAccount)
   });
 };
 
 export const getFirebaseAdminApp = () => {
-  if (admin.apps.length > 0) {
-    return admin.apps[0] as admin.app.App;
+  const apps = getApps();
+
+  if (apps.length > 0) {
+    return apps[0];
   }
 
-  // admin.firestore.setLogFunction(console.log);
-
-  return initializeApp();
+  return initializeAdminApp();
 };
