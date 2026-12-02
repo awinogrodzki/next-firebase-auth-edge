@@ -1,6 +1,14 @@
 import {decodeJwt} from 'jose';
 import type {Credential, FirebaseAccessToken} from './credential.js';
+import {AuthError, AuthErrorCode} from './error.js';
 import {getFirebaseAuth} from './index.js';
+
+const mockVerifyJWT = jest.fn();
+
+jest.mock('./token-verifier.js', () => ({
+  ...jest.requireActual('./token-verifier.js'),
+  createIdTokenVerifier: () => ({verifyJWT: mockVerifyJWT})
+}));
 
 const SERVICE_ACCOUNT_EMAIL =
   'workload-identity@test-project.iam.gserviceaccount.com';
@@ -98,4 +106,123 @@ describe('getFirebaseAuth', () => {
     expect(getAccessToken).toHaveBeenCalled();
     expect(fetchMock.mock.calls[0][0]).toBe(SIGN_BLOB_URL);
   });
+});
+
+describe('getCustomIdAndRefreshTokens', () => {
+  const actualFetch = global.fetch;
+  const AUTH_TIME = 1_700_000_000;
+  let fetchMock: jest.Mock;
+  let accountInfo: Record<string, unknown>;
+
+  beforeEach(() => {
+    accountInfo = {localId: 'test-uid'};
+    mockVerifyJWT.mockReset();
+    mockVerifyJWT.mockResolvedValue({
+      uid: 'test-uid',
+      sub: 'test-uid',
+      auth_time: AUTH_TIME,
+      email_verified: true,
+      firebase: {sign_in_provider: 'password', identities: {}}
+    });
+
+    fetchMock = jest.fn(async (url: string) => {
+      if (url.includes('/accounts:lookup')) {
+        return new Response(JSON.stringify({users: [accountInfo]}));
+      }
+
+      if (url.includes(':signBlob')) {
+        return new Response(JSON.stringify({signedBlob: 'MOCK_SIGNATURE'}));
+      }
+
+      if (url.includes('signInWithCustomToken')) {
+        return new Response(
+          JSON.stringify({
+            idToken: 'NEW_ID_TOKEN',
+            refreshToken: 'NEW_REFRESH_TOKEN'
+          })
+        );
+      }
+
+      throw new Error(`Unexpected request to ${url}`);
+    });
+    global.fetch = fetchMock as typeof fetch;
+  });
+
+  afterEach(() => {
+    global.fetch = actualFetch;
+  });
+
+  function getAuth() {
+    return getFirebaseAuth({
+      credential: new CustomCredential(),
+      serviceAccountId: SERVICE_ACCOUNT_EMAIL,
+      apiKey: 'API_KEY'
+    });
+  }
+
+  function requestedUrls() {
+    return fetchMock.mock.calls.map(([url]) => url as string);
+  }
+
+  it('does not look up the user when checkRevoked is not set', async () => {
+    const {getCustomIdAndRefreshTokens} = getAuth();
+
+    const tokens = await getCustomIdAndRefreshTokens('ID_TOKEN');
+
+    expect(tokens.idToken).toBe('NEW_ID_TOKEN');
+    expect(tokens.refreshToken).toBe('NEW_REFRESH_TOKEN');
+    expect(
+      requestedUrls().some((url) => url.includes('/accounts:lookup'))
+    ).toBe(false);
+  });
+
+  it('issues tokens when checkRevoked is true and the user is active', async () => {
+    accountInfo.validSince = String(AUTH_TIME - 60);
+    const {getCustomIdAndRefreshTokens} = getAuth();
+
+    const tokens = await getCustomIdAndRefreshTokens('ID_TOKEN', {
+      checkRevoked: true
+    });
+
+    expect(tokens.idToken).toBe('NEW_ID_TOKEN');
+    expect(
+      requestedUrls().some((url) => url.includes('/accounts:lookup'))
+    ).toBe(true);
+  });
+
+  it.each([
+    [
+      'tokens were invalidated after sign-in',
+      () => {
+        accountInfo.validSince = String(AUTH_TIME + 60);
+      },
+      AuthErrorCode.TOKEN_REVOKED
+    ],
+    [
+      'the user is disabled',
+      () => {
+        accountInfo.disabled = true;
+      },
+      AuthErrorCode.USER_DISABLED
+    ]
+  ])(
+    'rejects with checkRevoked when %s',
+    async (_description, setup, expectedCode) => {
+      setup();
+      const {getCustomIdAndRefreshTokens} = getAuth();
+
+      const promise = getCustomIdAndRefreshTokens('ID_TOKEN', {
+        checkRevoked: true
+      });
+
+      await expect(promise).rejects.toBeInstanceOf(AuthError);
+      await expect(promise).rejects.toMatchObject({code: expectedCode});
+      expect(
+        requestedUrls().some(
+          (url) =>
+            url.includes(':signBlob') || url.includes('signInWithCustomToken')
+        )
+      ).toBe(false);
+    }
+  );
 });

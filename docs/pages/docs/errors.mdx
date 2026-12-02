@@ -34,8 +34,8 @@ The error codes are divided as follows:
 | `USER_NOT_FOUND` | The user cannot be found, possibly because they were removed after generating or refreshing the custom token |
 | `INVALID_CREDENTIAL` | The token could not be refreshed due to an invalid refresh token or service account credentials |
 | `TOKEN_EXPIRED` | Handled internally to refresh the token. Occurs when the custom `idToken` has expired |
-| `USER_DISABLED` | Thrown when `authMiddleware` is called with `checkRevoked: true` and the user has been disabled |
-| `TOKEN_REVOKED` | Thrown when `authMiddleware` is called with `checkRevoked: true` and the token has been revoked |
+| `USER_DISABLED` | Thrown when a token is verified with `checkRevoked: true` (for example by `authMiddleware`) and the user has been disabled |
+| `TOKEN_REVOKED` | Thrown when a token is verified with `checkRevoked: true` (for example by `authMiddleware`) and the token has been revoked |
 | `INVALID_ARGUMENT` | The token has an incorrect structure or the certificate used to sign it has expired |
 | `INTERNAL_ERROR` | An internal error occurred. Check the error message for more details |
 | `NO_KID_IN_HEADER` | Handled internally to verify the token against all public certificates. Re-throws `INVALID_SIGNATURE` if none of the public keys match the token's signature |

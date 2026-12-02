@@ -4,8 +4,17 @@ import type {ReadonlyRequestCookies} from 'next/dist/server/web/spec-extension/a
 import type {RequestCookies} from 'next/dist/server/web/spec-extension/cookies';
 import type {NextRequest} from 'next/server';
 import {NextResponse} from 'next/server';
-import {ParsedCookies, VerifiedCookies} from '../../auth/custom-token/index.js';
-import {getFirebaseAuth, TokenSet} from '../../auth/index.js';
+import {
+  CustomTokens,
+  ParsedCookies,
+  VerifiedCookies
+} from '../../auth/custom-token/index.js';
+import {
+  AuthError,
+  AuthErrorCode,
+  getFirebaseAuth,
+  TokenSet
+} from '../../auth/index.js';
 import {debug} from '../../debug/index.js';
 import {getCookiesTokens, getRequestCookiesTokens} from '../tokens.js';
 import {getReferer} from '../utils.js';
@@ -32,6 +41,19 @@ export async function appendAuthCookies<Metadata extends object>(
   );
 
   await authCookies.setAuthHeaders(value, response.headers);
+}
+
+const UNAUTHORIZED_USER_ERROR_CODES: AuthErrorCode[] = [
+  AuthErrorCode.TOKEN_REVOKED,
+  AuthErrorCode.USER_DISABLED,
+  AuthErrorCode.USER_NOT_FOUND
+];
+
+function isUnauthorizedUserError(error: unknown): error is AuthError {
+  return (
+    error instanceof AuthError &&
+    UNAUTHORIZED_USER_ERROR_CODES.includes(error.code)
+  );
 }
 
 export async function setAuthCookies<Metadata extends object>(
@@ -62,11 +84,34 @@ export async function setAuthCookies<Metadata extends object>(
   const appCheckToken = headers.get('X-Firebase-AppCheck') ?? undefined;
   const referer = getReferer(headers) ?? '';
 
-  const customTokens = await getCustomIdAndRefreshTokens(token, {
-    appCheckToken,
-    referer,
-    dynamicCustomClaimsKeys: options.dynamicCustomClaimsKeys
-  });
+  let customTokens: CustomTokens;
+
+  try {
+    customTokens = await getCustomIdAndRefreshTokens(token, {
+      appCheckToken,
+      referer,
+      dynamicCustomClaimsKeys: options.dynamicCustomClaimsKeys,
+      checkRevoked: options.checkRevoked
+    });
+  } catch (error: unknown) {
+    if (isUnauthorizedUserError(error)) {
+      debug('Could not issue authentication cookies', {code: error.code});
+
+      return new NextResponse(
+        JSON.stringify({
+          success: false,
+          code: error.code,
+          message: error.message
+        }),
+        {
+          status: 401,
+          headers: {'content-type': 'application/json'}
+        }
+      );
+    }
+
+    throw error;
+  }
 
   debug('Successfully generated custom tokens');
 
@@ -160,7 +205,8 @@ export async function verifyApiCookies<Metadata extends object>(
   });
 
   const verifyTokenResult = await verifyAndRefreshExpiredIdToken(tokens, {
-    referer: headers.referer ?? ''
+    referer: headers.referer ?? '',
+    checkRevoked: options.checkRevoked
   });
 
   const metadata = await getMetadataInternal<Metadata>(
@@ -188,7 +234,8 @@ export async function verifyNextCookies<Metadata extends object>(
   const verifyTokenResult = await verifyAndRefreshExpiredIdToken(tokens, {
     referer,
     enableTokenRefreshOnExpiredKidHeader:
-      options.enableTokenRefreshOnExpiredKidHeader
+      options.enableTokenRefreshOnExpiredKidHeader,
+    checkRevoked: options.checkRevoked
   });
 
   const metadata = await getMetadataInternal<Metadata>(
@@ -295,7 +342,8 @@ export async function refreshNextResponseCookiesWithToken<
   const customTokens = await getCustomIdAndRefreshTokens(idToken, {
     appCheckToken,
     referer,
-    dynamicCustomClaimsKeys: options.dynamicCustomClaimsKeys
+    dynamicCustomClaimsKeys: options.dynamicCustomClaimsKeys,
+    checkRevoked: options.checkRevoked
   });
 
   const decodedIdToken = mapJwtPayloadToDecodedIdToken(
@@ -335,7 +383,8 @@ export async function refreshCookiesWithIdToken<Metadata extends object>(
   const customTokens = await getCustomIdAndRefreshTokens(idToken, {
     appCheckToken,
     referer,
-    dynamicCustomClaimsKeys: options.dynamicCustomClaimsKeys
+    dynamicCustomClaimsKeys: options.dynamicCustomClaimsKeys,
+    checkRevoked: options.checkRevoked
   });
 
   const decodedIdToken = mapJwtPayloadToDecodedIdToken(

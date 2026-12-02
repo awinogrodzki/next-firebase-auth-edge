@@ -16,6 +16,7 @@ export interface SetAuthCookiesOptions<Metadata extends object> {
   dynamicCustomClaimsKeys?: string[];
   getMetadata?: (tokens: TokenSet) => Promise<Metadata>;
   enableTokenRefreshOnExpiredKidHeader?: boolean;
+  checkRevoked?: boolean;
 }
 
 export type CookiesObject = Partial<{[K in string]: string}>;
