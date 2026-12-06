@@ -224,11 +224,37 @@ export async function proxy(request: NextRequest) {
 
 If you're experiencing issues with redirects while using `next-intl` middleware, check out [this comment on GitHub](https://github.com/awinogrodzki/next-firebase-auth-edge/issues/169#issuecomment-2076683598) for code examples.
 
+## Login without service account credentials
+
+By default, the login endpoint exchanges the client's ID token for a new session by signing a [custom token](https://firebase.google.com/docs/auth/admin/create-custom-tokens) with service account credentials. Outside of Google Cloud (e.g. on AWS or other clouds), signing requires either a `serviceAccount` key or a custom [credential](/docs/usage/workload-identity-federation). Without them, the library falls back to the Google Cloud metadata server, which is not available there, and login fails.
+
+If the client already holds a Firebase refresh token (Firebase Web SDK exposes it as `user.refreshToken`), you can send it in the `X-Firebase-Refresh-Token` header. The login endpoint will then seed the session from that refresh token instead of minting a custom token:
+
+```tsx
+const credential = await signInWithEmailAndPassword(auth, email, password);
+const idToken = await credential.user.getIdToken();
+
+await fetch('/api/login', {
+  headers: {
+    Authorization: `Bearer ${idToken}`,
+    'X-Firebase-Refresh-Token': credential.user.refreshToken
+  }
+});
+```
+
+The login endpoint verifies the ID token, exchanges the refresh token using the [Secure Token API](https://firebase.google.com/docs/reference/rest/auth#section-refresh-token) and checks that both tokens belong to the same user. No service account credentials are needed for this flow. Set the `GOOGLE_CLOUD_PROJECT` environment variable to your Firebase project ID, so that ID tokens can be verified without the metadata server.
+
+Keep in mind that:
+
+- The refresh token exchange doesn't use the `X-Firebase-AppCheck` header. If you enforce [App Check](/docs/app-check) on the login endpoint, don't send the `X-Firebase-Refresh-Token` header.
+- If `enableCustomToken` is `true`, a custom token is still signed, so service account credentials are required.
+- Other features that call Google APIs, such as `checkRevoked` or user management functions, still require service account credentials.
+
 ## Options
 
 | Name                                 | Required?                                                                                                       | Type/Default                                                                                                                                                    | Description                                                                                                                                                                                                                                                                                                                                                                                                       |
 | ------------------------------------ | --------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| loginPath                            | **Required**                                                                                                    |                                                                                                                                                                 | Defines the API login endpoint. When called with a Firebase auth token from the client, it responds with `Set-Cookie` headers containing signed ID and refresh tokens.                                                                                                                                                                                                                                            |
+| loginPath                            | **Required**                                                                                                    |                                                                                                                                                                 | Defines the API login endpoint. When called with a Firebase auth token from the client, it responds with `Set-Cookie` headers containing signed ID and refresh tokens. Optionally accepts the client's refresh token in the `X-Firebase-Refresh-Token` header, see [Login without service account credentials](#login-without-service-account-credentials). |
 | logoutPath                           | **Required**                                                                                                    |                                                                                                                                                                 | Defines the API logout endpoint. When called from the client, it returns empty `Set-Cookie` headers that clear any previously set credentials.                                                                                                                                                                                                                                                                    |
 | apiKey                               | **Required**                                                                                                    |                                                                                                                                                                 | The Firebase project API key, used to fetch Firebase ID and refresh tokens.                                                                                                                                                                                                                                                                                                                                       |
 | cookieName                           | **Required**                                                                                                    |                                                                                                                                                                 | The name of the cookie set by the `loginPath` API route.                                                                                                                                                                                                                                                                                                                                                          |

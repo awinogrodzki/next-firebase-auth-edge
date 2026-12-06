@@ -4,11 +4,7 @@ import type {ReadonlyRequestCookies} from 'next/dist/server/web/spec-extension/a
 import type {RequestCookies} from 'next/dist/server/web/spec-extension/cookies';
 import type {NextRequest} from 'next/server';
 import {NextResponse} from 'next/server';
-import {
-  CustomTokens,
-  ParsedCookies,
-  VerifiedCookies
-} from '../../auth/custom-token/index.js';
+import {ParsedCookies, VerifiedCookies} from '../../auth/custom-token/index.js';
 import {
   AuthError,
   AuthErrorCode,
@@ -43,6 +39,13 @@ export async function appendAuthCookies<Metadata extends object>(
   await authCookies.setAuthHeaders(value, response.headers);
 }
 
+/**
+ * Optional login request header carrying the Firebase refresh token held by the client
+ * (e.g. `user.refreshToken` in Firebase Web SDK). When present, the session is seeded by
+ * exchanging this refresh token instead of minting a service-account-signed custom token.
+ */
+export const REFRESH_TOKEN_HEADER_NAME = 'X-Firebase-Refresh-Token';
+
 const UNAUTHORIZED_USER_ERROR_CODES: AuthErrorCode[] = [
   AuthErrorCode.TOKEN_REVOKED,
   AuthErrorCode.USER_DISABLED,
@@ -60,12 +63,13 @@ export async function setAuthCookies<Metadata extends object>(
   headers: Headers,
   options: SetAuthCookiesOptions<Metadata>
 ): Promise<NextResponse> {
-  const {getCustomIdAndRefreshTokens} = getFirebaseAuth({
-    credential: options.credential,
-    serviceAccount: options.serviceAccount,
-    apiKey: options.apiKey,
-    tenantId: options.tenantId
-  });
+  const {getCustomIdAndRefreshTokens, getIdAndRefreshTokensFromRefreshToken} =
+    getFirebaseAuth({
+      credential: options.credential,
+      serviceAccount: options.serviceAccount,
+      apiKey: options.apiKey,
+      tenantId: options.tenantId
+    });
   const authHeader = options.authorizationHeaderName ?? 'Authorization';
   const token = headers.get(authHeader)?.split(' ')[1] ?? '';
 
@@ -81,18 +85,42 @@ export async function setAuthCookies<Metadata extends object>(
     return response;
   }
 
-  const appCheckToken = headers.get('X-Firebase-AppCheck') ?? undefined;
   const referer = getReferer(headers) ?? '';
+  const clientRefreshToken = headers.get(REFRESH_TOKEN_HEADER_NAME);
 
-  let customTokens: CustomTokens;
+  let tokens: TokenSet;
 
   try {
-    customTokens = await getCustomIdAndRefreshTokens(token, {
-      appCheckToken,
-      referer,
-      dynamicCustomClaimsKeys: options.dynamicCustomClaimsKeys,
-      checkRevoked: options.checkRevoked
-    });
+    if (clientRefreshToken) {
+      tokens = await getIdAndRefreshTokensFromRefreshToken(
+        token,
+        clientRefreshToken,
+        {
+          referer,
+          enableCustomToken: options.enableCustomToken,
+          checkRevoked: options.checkRevoked
+        }
+      );
+
+      debug('Successfully exchanged client refresh token');
+    } else {
+      const appCheckToken = headers.get('X-Firebase-AppCheck') ?? undefined;
+      const customTokens = await getCustomIdAndRefreshTokens(token, {
+        appCheckToken,
+        referer,
+        dynamicCustomClaimsKeys: options.dynamicCustomClaimsKeys,
+        checkRevoked: options.checkRevoked
+      });
+
+      debug('Successfully generated custom tokens');
+
+      tokens = {
+        ...customTokens,
+        decodedIdToken: mapJwtPayloadToDecodedIdToken(
+          decodeJwt(customTokens.idToken)
+        )
+      };
+    }
   } catch (error: unknown) {
     if (isUnauthorizedUserError(error)) {
       debug('Could not issue authentication cookies', {code: error.code});
@@ -113,15 +141,7 @@ export async function setAuthCookies<Metadata extends object>(
     throw error;
   }
 
-  debug('Successfully generated custom tokens');
-
-  const decodedIdToken = mapJwtPayloadToDecodedIdToken(
-    decodeJwt(customTokens.idToken)
-  );
-  const metadata = await getMetadataInternal(
-    {...customTokens, decodedIdToken},
-    options
-  );
+  const metadata = await getMetadataInternal(tokens, options);
 
   const response = new NextResponse(JSON.stringify({success: true}), {
     status: 200,
@@ -131,7 +151,12 @@ export async function setAuthCookies<Metadata extends object>(
   await appendAuthCookies(
     headers,
     response,
-    {...customTokens, metadata},
+    {
+      idToken: tokens.idToken,
+      refreshToken: tokens.refreshToken,
+      customToken: tokens.customToken,
+      metadata
+    },
     options
   );
 
