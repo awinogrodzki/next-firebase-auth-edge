@@ -95,7 +95,11 @@ export async function setAuthCookies<Metadata extends object>(
       tokens = await getIdAndRefreshTokensFromRefreshToken(
         token,
         clientRefreshToken,
-        {referer, enableCustomToken: options.enableCustomToken}
+        {
+          referer,
+          enableCustomToken: options.enableCustomToken,
+          checkRevoked: options.checkRevoked
+        }
       );
 
       debug('Successfully exchanged client refresh token');

@@ -595,5 +595,51 @@ describe('cookies', () => {
       expect(mockGetIdAndRefreshTokensFromRefreshToken).not.toHaveBeenCalled();
       expect(response.status).toBe(200);
     });
+
+    it('passes checkRevoked option when seeding session from client refresh token', async () => {
+      mockGetIdAndRefreshTokensFromRefreshToken.mockResolvedValue({
+        idToken: 'TEST_ID_TOKEN',
+        refreshToken: 'TEST_REFRESH_TOKEN',
+        decodedIdToken: {uid: 'test-uid'}
+      });
+      const headers = new Headers({
+        'Next-Authorization': 'Bearer CLIENT_ID_TOKEN',
+        [REFRESH_TOKEN_HEADER_NAME]: 'CLIENT_REFRESH_TOKEN'
+      });
+
+      const response = await setAuthCookies(headers, {
+        ...MOCK_OPTIONS,
+        checkRevoked: true
+      });
+
+      expect(mockGetIdAndRefreshTokensFromRefreshToken).toHaveBeenCalledWith(
+        'CLIENT_ID_TOKEN',
+        'CLIENT_REFRESH_TOKEN',
+        expect.objectContaining({checkRevoked: true})
+      );
+      expect(response.status).toBe(200);
+    });
+
+    it('responds with 401 when client refresh token login is rejected by checkRevoked', async () => {
+      mockGetIdAndRefreshTokensFromRefreshToken.mockRejectedValue(
+        new AuthError(AuthErrorCode.USER_DISABLED)
+      );
+      const headers = new Headers({
+        'Next-Authorization': 'Bearer CLIENT_ID_TOKEN',
+        [REFRESH_TOKEN_HEADER_NAME]: 'CLIENT_REFRESH_TOKEN'
+      });
+
+      const response = await setAuthCookies(headers, {
+        ...MOCK_OPTIONS,
+        checkRevoked: true
+      });
+
+      expect(response.status).toBe(401);
+      expect(await response.json()).toMatchObject({
+        success: false,
+        code: AuthErrorCode.USER_DISABLED
+      });
+      expect(response.headers.getSetCookie()).toEqual([]);
+    });
   });
 });

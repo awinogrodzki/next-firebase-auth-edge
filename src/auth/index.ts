@@ -317,6 +317,7 @@ export interface GetCustomIdAndRefreshTokensOptions {
 export interface GetIdAndRefreshTokensFromRefreshTokenOptions {
   referer?: string;
   enableCustomToken?: boolean;
+  checkRevoked?: boolean;
 }
 
 interface AuthOptions {
@@ -569,7 +570,8 @@ function getAuth(options: AuthOptions) {
     tokensOptions: GetIdAndRefreshTokensFromRefreshTokenOptions = DEFAULT_VERIFY_OPTIONS
   ): Promise<TokenSet> {
     const decodedToken = await verifyIdToken(idToken, {
-      referer: tokensOptions.referer
+      referer: tokensOptions.referer,
+      checkRevoked: tokensOptions.checkRevoked
     });
 
     const tokens = await handleTokenRefresh(refreshToken, {
