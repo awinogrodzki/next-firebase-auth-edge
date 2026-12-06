@@ -9,7 +9,6 @@
 **Firebase Authentication for Next.js, on the Edge and Node.js runtimes.** Built for the App Router, Server Components and Proxy (Middleware), with no dependency on `firebase-admin`.
 
 [![npm version](https://img.shields.io/npm/v/next-firebase-auth-edge.svg)](https://www.npmjs.com/package/next-firebase-auth-edge)
-[![npm canary](https://img.shields.io/npm/v/next-firebase-auth-edge/canary.svg?label=canary)](https://www.npmjs.com/package/next-firebase-auth-edge?activeTab=versions)
 [![license](https://img.shields.io/npm/l/next-firebase-auth-edge.svg)](LICENSE)
 
 [**Documentation**](https://next-firebase-auth-edge-docs.vercel.app) ·
@@ -52,12 +51,6 @@ npm install next-firebase-auth-edge
 yarn add next-firebase-auth-edge
 # or
 pnpm add next-firebase-auth-edge
-```
-
-To try the latest pre-release features, install from the `canary` channel:
-
-```shell
-npm install next-firebase-auth-edge@canary
 ```
 
 ## Quick start
@@ -145,9 +138,7 @@ See the [Getting Started guide](https://next-firebase-auth-edge-docs.vercel.app/
 
 ## What's new
 
-### 1.13 (canary)
-
-Available now via `npm install next-firebase-auth-edge@canary`.
+### 1.13
 
 **Features**
 
