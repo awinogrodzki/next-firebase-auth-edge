@@ -1,9 +1,12 @@
 import type {NextRequest} from 'next/server';
 import {NextResponse} from 'next/server';
+import {AuthError, AuthErrorCode} from '../../auth/error.js';
 import {
   SetAuthCookiesOptions,
   appendAuthCookies,
+  refreshCookiesWithIdToken,
   refreshCredentials,
+  refreshNextResponseCookiesWithToken,
   setAuthCookies
 } from '../cookies/index.js';
 
@@ -18,15 +21,28 @@ declare module 'next/server' {
   }
 }
 
+const mockGetCustomIdAndRefreshTokens = jest.fn();
+
 jest.mock('../../auth/index.js', () => ({
+  ...jest.requireActual('../../auth/error.js'),
   getFirebaseAuth: () => ({
     handleTokenRefresh: () => ({
       idToken: 'TEST_ID_TOKEN',
       refreshToken: 'TEST_REFRESH_TOKEN',
       customToken: 'TEST_CUSTOM_TOKEN'
-    })
+    }),
+    getCustomIdAndRefreshTokens: mockGetCustomIdAndRefreshTokens
   })
 }));
+
+// Unsigned JWT with payload {"sub":"test-uid","user_id":"test-uid"}; only decoded, never verified
+const ISSUED_ID_TOKEN = [
+  Buffer.from(JSON.stringify({alg: 'none', typ: 'JWT'})).toString('base64url'),
+  Buffer.from(JSON.stringify({sub: 'test-uid', user_id: 'test-uid'})).toString(
+    'base64url'
+  ),
+  ''
+].join('.');
 
 const secret = 'very-secure-secret';
 const jwt =
@@ -379,5 +395,135 @@ describe('cookies', () => {
     expect(MOCK_RESPONSE.headers.get).toHaveBeenCalledWith(
       'Next-Authorization'
     );
+  });
+
+  describe('checkRevoked', () => {
+    beforeEach(() => {
+      mockGetCustomIdAndRefreshTokens.mockReset();
+      mockGetCustomIdAndRefreshTokens.mockResolvedValue({
+        idToken: ISSUED_ID_TOKEN,
+        refreshToken: 'ISSUED_REFRESH_TOKEN',
+        customToken: 'ISSUED_CUSTOM_TOKEN'
+      });
+    });
+
+    function loginHeaders() {
+      const headers = new Headers();
+      headers.set('Next-Authorization', 'Bearer INCOMING_ID_TOKEN');
+      return headers;
+    }
+
+    it('does not request revocation check by default', async () => {
+      const response = await setAuthCookies(loginHeaders(), MOCK_OPTIONS);
+
+      expect(response.status).toBe(200);
+      expect(mockGetCustomIdAndRefreshTokens).toHaveBeenCalledWith(
+        'INCOMING_ID_TOKEN',
+        expect.objectContaining({checkRevoked: undefined})
+      );
+      expect(response.headers.get('Set-Cookie')).toContain('TestCookie=');
+    });
+
+    it('passes checkRevoked option to token verification on login', async () => {
+      const response = await setAuthCookies(loginHeaders(), {
+        ...MOCK_OPTIONS,
+        checkRevoked: true
+      });
+
+      expect(response.status).toBe(200);
+      expect(mockGetCustomIdAndRefreshTokens).toHaveBeenCalledWith(
+        'INCOMING_ID_TOKEN',
+        expect.objectContaining({checkRevoked: true})
+      );
+      expect(response.headers.get('Set-Cookie')).toContain('TestCookie=');
+    });
+
+    it.each([
+      AuthErrorCode.TOKEN_REVOKED,
+      AuthErrorCode.USER_DISABLED,
+      AuthErrorCode.USER_NOT_FOUND
+    ])(
+      'responds with 401 and sets no cookies when login fails with %s',
+      async (code) => {
+        mockGetCustomIdAndRefreshTokens.mockRejectedValue(new AuthError(code));
+
+        const response = await setAuthCookies(loginHeaders(), {
+          ...MOCK_OPTIONS,
+          checkRevoked: true
+        });
+
+        expect(response.status).toBe(401);
+        expect(response.headers.get('Set-Cookie')).toBeNull();
+        expect(await response.json()).toEqual({
+          success: false,
+          code,
+          message: new AuthError(code).message
+        });
+      }
+    );
+
+    it('rethrows other errors on login', async () => {
+      const error = new AuthError(AuthErrorCode.INTERNAL_ERROR);
+      mockGetCustomIdAndRefreshTokens.mockRejectedValue(error);
+
+      await expect(
+        setAuthCookies(loginHeaders(), {...MOCK_OPTIONS, checkRevoked: true})
+      ).rejects.toBe(error);
+    });
+
+    it('passes checkRevoked option in refreshNextResponseCookiesWithToken', async () => {
+      const response = {
+        headers: {append: jest.fn()}
+      } as unknown as jest.Mocked<NextResponse>;
+
+      await refreshNextResponseCookiesWithToken(
+        'INCOMING_ID_TOKEN',
+        MOCK_REQUEST,
+        response,
+        {...MOCK_OPTIONS, checkRevoked: true}
+      );
+
+      expect(mockGetCustomIdAndRefreshTokens).toHaveBeenCalledWith(
+        'INCOMING_ID_TOKEN',
+        expect.objectContaining({checkRevoked: true})
+      );
+      expect(response.headers.append).toHaveBeenCalledWith(
+        'Set-Cookie',
+        expect.stringContaining('TestCookie=')
+      );
+    });
+
+    it('does not append cookies in refreshNextResponseCookiesWithToken when verification fails', async () => {
+      const error = new AuthError(AuthErrorCode.TOKEN_REVOKED);
+      mockGetCustomIdAndRefreshTokens.mockRejectedValue(error);
+      const response = {
+        headers: {append: jest.fn()}
+      } as unknown as jest.Mocked<NextResponse>;
+
+      await expect(
+        refreshNextResponseCookiesWithToken(
+          'INCOMING_ID_TOKEN',
+          MOCK_REQUEST,
+          response,
+          {...MOCK_OPTIONS, checkRevoked: true}
+        )
+      ).rejects.toBe(error);
+      expect(response.headers.append).not.toHaveBeenCalled();
+    });
+
+    it('passes checkRevoked option in refreshCookiesWithIdToken', async () => {
+      await refreshCookiesWithIdToken(
+        'INCOMING_ID_TOKEN',
+        MOCK_REQUEST.headers,
+        MOCK_REQUEST.cookies,
+        {...MOCK_OPTIONS, checkRevoked: true}
+      );
+
+      expect(mockGetCustomIdAndRefreshTokens).toHaveBeenCalledWith(
+        'INCOMING_ID_TOKEN',
+        expect.objectContaining({checkRevoked: true})
+      );
+      expect(MOCK_REQUEST.cookies.set).toHaveBeenCalled();
+    });
   });
 });
