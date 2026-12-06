@@ -9,9 +9,10 @@ env:
   FIREBASE_APP_CHECK_KEY: ${{ secrets.FIREBASE_APP_CHECK_KEY }}
   FIREBASE_APP_ID: ${{ secrets.FIREBASE_APP_ID }}
 
+# Don't cancel a running release: an interrupted semantic-release run can leave a pushed tag without its git notes
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 on:
   push:
