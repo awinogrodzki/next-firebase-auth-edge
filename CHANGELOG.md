@@ -4,6 +4,15 @@
 ### Bug Fixes
 
 * **auth:** use auth emulator for anonymous sign up endpoint ([05c0b76](https://github.com/awinogrodzki/next-firebase-auth-edge/commit/05c0b760350622a62c56b1cbbde4b80328b2af0a)), closes [#361](https://github.com/awinogrodzki/next-firebase-auth-edge/issues/361)
+* **cookies:** prevent INVALID_SIGNATURE caused by metadata in multiple cookies mode ([fffb0ed](https://github.com/awinogrodzki/next-firebase-auth-edge/commit/fffb0ed4d4ddea50958995fdd5e75f13f34e9f42)), closes [#348](https://github.com/awinogrodzki/next-firebase-auth-edge/issues/348)
+* support Node.js 26 ([d6ad8cd](https://github.com/awinogrodzki/next-firebase-auth-edge/commit/d6ad8cd3ae16f14d0f825e11b9022697a5a71588)), closes [#364](https://github.com/awinogrodzki/next-firebase-auth-edge/issues/364) [#363](https://github.com/awinogrodzki/next-firebase-auth-edge/issues/363)
+
+# [1.13.0-canary.2](https://github.com/awinogrodzki/next-firebase-auth-edge/compare/v1.13.0-canary.1...v1.13.0-canary.2) (2026-12-06)
+
+
+### Bug Fixes
+
+* **auth:** use auth emulator for anonymous sign up endpoint ([05c0b76](https://github.com/awinogrodzki/next-firebase-auth-edge/commit/05c0b760350622a62c56b1cbbde4b80328b2af0a)), closes [#361](https://github.com/awinogrodzki/next-firebase-auth-edge/issues/361)
 * support Node.js 26 ([d6ad8cd](https://github.com/awinogrodzki/next-firebase-auth-edge/commit/d6ad8cd3ae16f14d0f825e11b9022697a5a71588)), closes [#364](https://github.com/awinogrodzki/next-firebase-auth-edge/issues/364) [#363](https://github.com/awinogrodzki/next-firebase-auth-edge/issues/363)
 
 # [1.13.0-canary.2](https://github.com/awinogrodzki/next-firebase-auth-edge/compare/v1.13.0-canary.1...v1.13.0-canary.2) (2026-12-06)
