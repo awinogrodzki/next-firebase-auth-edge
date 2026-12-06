@@ -2,6 +2,8 @@
 
 Here’s an example of how to use the [getTokens](/docs/usage/server-components) function in [API Route Handlers](https://nextjs.org/docs/app/building-your-application/routing/route-handlers).
 
+API Route Handlers are often excluded from the `authMiddleware` `matcher`. In that case, consider passing [checkRevoked: true](/docs/usage/server-components#verifying-the-token-with-checkrevoked) to verify the token against Firebase and return `null` for disabled users or revoked sessions.
+
 ```tsx
 import { NextRequest, NextResponse } from "next/server";
 import { getTokens } from "next-firebase-auth-edge";

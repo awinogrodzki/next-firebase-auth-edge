@@ -43,6 +43,29 @@ export interface CustomJWTPayload<Metadata extends object | undefined>
   metadata?: Metadata;
 }
 
+/**
+ * Serializes metadata the same way it is going to be stored in and read back from cookies.
+ *
+ * Returns `undefined` when metadata is empty after serialization (eg. `{}` or an object
+ * containing only `undefined` values), so that signing and verification treat
+ * such metadata consistently regardless of whether it was round-tripped through JSON.
+ */
+export function serializeMetadata<Metadata extends object>(
+  metadata: Metadata | undefined
+): string | undefined {
+  if (!metadata) {
+    return undefined;
+  }
+
+  const serialized = JSON.stringify(metadata);
+
+  if (!serialized || serialized === '{}') {
+    return undefined;
+  }
+
+  return serialized;
+}
+
 export async function createCustomSignature<Metadata extends object>(
   value: ParsedCookies<Metadata>,
   key: string
@@ -53,8 +76,10 @@ export async function createCustomSignature<Metadata extends object>(
     data += `.${value.customToken}`;
   }
 
-  if (value.metadata && Object.keys(value.metadata).length > 0) {
-    data += `.${JSON.stringify(value.metadata)}`;
+  const serializedMetadata = serializeMetadata(value.metadata);
+
+  if (serializedMetadata) {
+    data += `.${serializedMetadata}`;
   }
 
   const jws = await new FlattenedSign(toUint8Array(data))

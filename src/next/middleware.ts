@@ -1,6 +1,6 @@
 import type {NextRequest} from 'next/server';
 import {NextResponse} from 'next/server';
-import {ServiceAccount} from '../auth/credential.js';
+import {Credential, ServiceAccount} from '../auth/credential.js';
 import {
   AuthError,
   AuthErrorCode,
@@ -76,19 +76,67 @@ export interface RedirectToLoginOptions {
   privatePaths?: Path[];
 }
 
-function doesRequestPathnameMatchPath(request: NextRequest, path: Path) {
-  if (typeof path === 'string') {
-    return path === getUrlWithoutTrailingSlash(request.nextUrl.pathname);
-  }
-
-  return path.test(getUrlWithoutTrailingSlash(request.nextUrl.pathname));
+interface RequestPathnames {
+  raw: string;
+  // `null` when the pathname contains malformed percent-encoding
+  decoded: string | null;
 }
 
-function doesRequestPathnameMatchOneOfPaths(
-  request: NextRequest,
-  paths: Path[]
-) {
-  return paths.some((path) => doesRequestPathnameMatchPath(request, path));
+function getRequestPathnames(request: NextRequest): RequestPathnames {
+  const raw = request.nextUrl.pathname;
+  let decoded: string | null;
+
+  try {
+    decoded = getUrlWithoutTrailingSlash(decodeURIComponent(raw));
+  } catch {
+    decoded = null;
+  }
+
+  return {raw: getUrlWithoutTrailingSlash(raw), decoded};
+}
+
+function doesPathnameMatchPath(pathname: string, path: Path) {
+  if (typeof path === 'string') {
+    return path === pathname;
+  }
+
+  // RegExp with `g` or `y` flag keeps `lastIndex` between `test` calls,
+  // so it is reset to make matching independent of previous calls
+  path.lastIndex = 0;
+  const result = path.test(pathname);
+  path.lastIndex = 0;
+
+  return result;
+}
+
+function doesPathnameMatchOneOfPaths(pathname: string, paths: Path[]) {
+  return paths.some((path) => doesPathnameMatchPath(pathname, path));
+}
+
+// Pathname is considered public only if both raw and decoded forms
+// match one of public paths
+function isPublicPathname(pathnames: RequestPathnames, paths: Path[]) {
+  if (pathnames.decoded === null) {
+    return false;
+  }
+
+  return (
+    doesPathnameMatchOneOfPaths(pathnames.raw, paths) &&
+    doesPathnameMatchOneOfPaths(pathnames.decoded, paths)
+  );
+}
+
+// Pathname is considered private if either raw or decoded form
+// matches one of private paths, or if it cannot be decoded
+function isPrivatePathname(pathnames: RequestPathnames, paths: Path[]) {
+  if (pathnames.decoded === null) {
+    return true;
+  }
+
+  return (
+    doesPathnameMatchOneOfPaths(pathnames.raw, paths) ||
+    doesPathnameMatchOneOfPaths(pathnames.decoded, paths)
+  );
 }
 
 function getUrlWithoutTrailingSlash(url: string) {
@@ -121,16 +169,15 @@ export function redirectToLogin(
     publicPaths: ['/login']
   }
 ) {
-  if (
-    options.publicPaths &&
-    doesRequestPathnameMatchOneOfPaths(request, options.publicPaths)
-  ) {
+  const pathnames = getRequestPathnames(request);
+
+  if (options.publicPaths && isPublicPathname(pathnames, options.publicPaths)) {
     return NextResponse.next();
   }
 
   if (
     options.privatePaths &&
-    !doesRequestPathnameMatchOneOfPaths(request, options.privatePaths)
+    !isPrivatePathname(pathnames, options.privatePaths)
   ) {
     return NextResponse.next();
   }
@@ -175,6 +222,7 @@ export type HandleError = (e: unknown) => Promise<NextResponse>;
 
 export interface AuthMiddlewareOptions<Metadata extends object>
   extends CreateAuthMiddlewareOptions<Metadata> {
+  credential?: Credential;
   serviceAccount?: ServiceAccount;
   apiKey: string;
   debug?: boolean;
@@ -242,6 +290,7 @@ export async function authMiddleware<Metadata extends object>(
 
   const {verifyIdToken, handleTokenRefresh, createAnonymousUser} =
     getFirebaseAuth({
+      credential: options.credential,
       serviceAccount: options.serviceAccount,
       apiKey: options.apiKey,
       tenantId: options.tenantId

@@ -1,3 +1,4 @@
+import {v4} from 'uuid';
 import {getFirebaseAuth} from '../index.js';
 
 const {
@@ -8,9 +9,11 @@ const {
   FIREBASE_AUTH_TENANT_ID
 } = process.env;
 
-const TEST_USER_ID = '39d14e52-6e22-4afd-a844-c8aa2e685224';
-
 jest.setTimeout(30000);
+
+// Each test uses a unique uid and email, so concurrent CI runs sharing the same Firebase project don't collide
+const testEmail = (userId: string, name: string) =>
+  `${name}-${userId}@next-firebase-auth-edge.github`;
 
 describe('user integration test', () => {
   const scenarios = [
@@ -35,25 +38,33 @@ describe('user integration test', () => {
           tenantId
         );
 
-      beforeEach(async () => {
+      let userId: string;
+
+      beforeEach(() => {
+        userId = v4();
+      });
+
+      afterEach(async () => {
         try {
-          await deleteUser(TEST_USER_ID);
+          await deleteUser(userId);
           // eslint-disable-next-line no-empty
         } catch {}
       });
 
       it('should create user', async () => {
+        const email = testEmail(userId, 'user-integration-test');
+
         await createUser({
-          uid: TEST_USER_ID,
+          uid: userId,
           displayName: 'John Doe',
-          email: 'user-integration-test@next-firebase-auth-edge.github'
+          email
         });
 
-        expect(await getUser(TEST_USER_ID)).toEqual(
+        expect(await getUser(userId)).toEqual(
           expect.objectContaining({
             displayName: 'John Doe',
-            email: 'user-integration-test@next-firebase-auth-edge.github',
-            uid: TEST_USER_ID,
+            email,
+            uid: userId,
             tenantId
           })
         );
@@ -65,8 +76,7 @@ describe('user integration test', () => {
          * This test needs to be improved. Currently, Github Actions is using next-firebase-auth-edge-starter Firebase credentials for running tests.
          *
          * 1. Create separate Firebase credentials for local and test environment
-         * 2. Cleanup users from Firebase after each integration test
-         * 3. Add new test that covers listing of users with and without tenantId
+         * 2. Add new test that covers listing of users with and without tenantId
          */
         const listUserResponse = await listUsers();
 
@@ -79,22 +89,24 @@ describe('user integration test', () => {
       });
 
       it('should update user', async () => {
+        const updatedEmail = testEmail(userId, 'john-smith');
+
         await createUser({
-          uid: TEST_USER_ID,
+          uid: userId,
           displayName: 'John Doe',
-          email: 'john-doe@next-firebase-auth-edge.github'
+          email: testEmail(userId, 'john-doe')
         });
 
-        await updateUser(TEST_USER_ID, {
+        await updateUser(userId, {
           displayName: 'John Smith',
-          email: 'john-smith@next-firebase-auth-edge.github'
+          email: updatedEmail
         });
 
-        expect(await getUser(TEST_USER_ID)).toEqual(
+        expect(await getUser(userId)).toEqual(
           expect.objectContaining({
             displayName: 'John Smith',
-            email: 'john-smith@next-firebase-auth-edge.github',
-            uid: TEST_USER_ID,
+            email: updatedEmail,
+            uid: userId,
             tenantId
           })
         );
@@ -111,21 +123,25 @@ describe('user integration test', () => {
       },
       FIREBASE_API_KEY!
     );
+    const userId = v4();
+    const email = testEmail(userId, 'john-doe');
 
     try {
-      await deleteUser(TEST_USER_ID);
-      // eslint-disable-next-line no-empty
-    } catch {}
+      await createUser({
+        uid: userId,
+        displayName: 'John Doe',
+        email,
+        emailVerified: true
+      });
 
-    await createUser({
-      uid: TEST_USER_ID,
-      displayName: 'John Doe',
-      email: 'john-doe@ensite.in',
-      emailVerified: true
-    });
+      const user = await getUserByEmail(email);
 
-    const user = await getUserByEmail('john-doe@ensite.in');
-
-    expect(await getUser(TEST_USER_ID)).toEqual(user);
+      expect(await getUser(userId)).toEqual(user);
+    } finally {
+      try {
+        await deleteUser(userId);
+        // eslint-disable-next-line no-empty
+      } catch {}
+    }
   });
 });

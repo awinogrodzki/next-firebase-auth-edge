@@ -26,27 +26,13 @@ import {UserRecord} from './user-record.js';
 
 export * from './error.js';
 export * from './types.js';
+export type {
+  Credential,
+  FirebaseAccessToken,
+  ServiceAccount
+} from './credential.js';
 
-const getCustomTokenEndpoint = (apiKey: string) => {
-  if (useEmulator() && process.env.FIREBASE_AUTH_EMULATOR_HOST) {
-    let protocol = 'http://';
-    if (
-      (process.env.FIREBASE_AUTH_EMULATOR_HOST as string).startsWith('http://')
-    ) {
-      protocol = '';
-    }
-    return `${protocol}${process.env
-      .FIREBASE_AUTH_EMULATOR_HOST!}/identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken?key=${apiKey}`;
-  }
-
-  return `https://identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken?key=${apiKey}`;
-};
-
-const getSignUpEndpoint = (apiKey: string) => {
-  return `https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=${apiKey}`;
-};
-
-const getRefreshTokenEndpoint = (apiKey: string) => {
+const getGoogleApiEndpoint = (host: string, path: string, apiKey: string) => {
   if (useEmulator() && process.env.FIREBASE_AUTH_EMULATOR_HOST) {
     let protocol = 'http://';
     if (
@@ -56,11 +42,28 @@ const getRefreshTokenEndpoint = (apiKey: string) => {
     }
 
     return `${protocol}${process.env
-      .FIREBASE_AUTH_EMULATOR_HOST!}/securetoken.googleapis.com/v1/token?key=${apiKey}`;
+      .FIREBASE_AUTH_EMULATOR_HOST!}/${host}${path}?key=${apiKey}`;
   }
 
-  return `https://securetoken.googleapis.com/v1/token?key=${apiKey}`;
+  return `https://${host}${path}?key=${apiKey}`;
 };
+
+const getCustomTokenEndpoint = (apiKey: string) =>
+  getGoogleApiEndpoint(
+    'identitytoolkit.googleapis.com',
+    '/v1/accounts:signInWithCustomToken',
+    apiKey
+  );
+
+const getSignUpEndpoint = (apiKey: string) =>
+  getGoogleApiEndpoint(
+    'identitytoolkit.googleapis.com',
+    '/v1/accounts:signUp',
+    apiKey
+  );
+
+const getRefreshTokenEndpoint = (apiKey: string) =>
+  getGoogleApiEndpoint('securetoken.googleapis.com', '/v1/token', apiKey);
 
 interface CustomTokenToIdAndRefreshTokensOptions {
   tenantId?: string;
@@ -142,7 +145,15 @@ export async function createAnonymousAccount(
     body: JSON.stringify(body)
   });
 
-  return (await createResponse.json()) as AnonymousTokens;
+  const createResponseJSON = await createResponse.json();
+
+  if (!createResponse.ok) {
+    throw new Error(
+      `Problem creating an anonymous account: ${JSON.stringify(createResponseJSON)}`
+    );
+  }
+
+  return createResponseJSON as AnonymousTokens;
 }
 
 interface ErrorResponse {
@@ -300,6 +311,13 @@ export interface GetCustomIdAndRefreshTokensOptions {
   appCheckToken?: string;
   referer?: string;
   dynamicCustomClaimsKeys?: string[];
+  checkRevoked?: boolean;
+}
+
+export interface GetIdAndRefreshTokensFromRefreshTokenOptions {
+  referer?: string;
+  enableCustomToken?: boolean;
+  checkRevoked?: boolean;
 }
 
 interface AuthOptions {
@@ -320,7 +338,11 @@ function getAuth(options: AuthOptions) {
   const authRequestHandler = new AuthRequestHandler(credential, {
     tenantId
   });
-  const tokenGenerator = createFirebaseTokenGenerator(credential, tenantId);
+  const tokenGenerator = createFirebaseTokenGenerator(
+    credential,
+    tenantId,
+    options.serviceAccountId
+  );
 
   const handleTokenRefresh = async (
     refreshToken: string,
@@ -506,7 +528,8 @@ function getAuth(options: AuthOptions) {
     customTokensOptions: GetCustomIdAndRefreshTokensOptions = DEFAULT_VERIFY_OPTIONS
   ): Promise<CustomTokens> {
     const decodedToken = await verifyIdToken(idToken, {
-      referer: customTokensOptions.referer
+      referer: customTokensOptions.referer,
+      checkRevoked: customTokensOptions.checkRevoked
     });
 
     const customClaims = filterStandardClaims(decodedToken);
@@ -539,6 +562,36 @@ function getAuth(options: AuthOptions) {
       ...idAndRefreshTokens,
       customToken
     };
+  }
+
+  async function getIdAndRefreshTokensFromRefreshToken(
+    idToken: string,
+    refreshToken: string,
+    tokensOptions: GetIdAndRefreshTokensFromRefreshTokenOptions = DEFAULT_VERIFY_OPTIONS
+  ): Promise<TokenSet> {
+    const decodedToken = await verifyIdToken(idToken, {
+      referer: tokensOptions.referer,
+      checkRevoked: tokensOptions.checkRevoked
+    });
+
+    const tokens = await handleTokenRefresh(refreshToken, {
+      referer: tokensOptions.referer,
+      enableCustomToken: tokensOptions.enableCustomToken
+    });
+
+    if (
+      tokens.decodedIdToken.uid !== decodedToken.uid ||
+      tokens.decodedIdToken.firebase?.tenant !== decodedToken.firebase?.tenant
+    ) {
+      throw new AuthError(
+        AuthErrorCode.INVALID_CREDENTIAL,
+        'Provided refresh token does not belong to the user identified by the provided ID token'
+      );
+    }
+
+    debug('Exchanged client refresh token for ID and refresh tokens');
+
+    return tokens;
   }
 
   async function deleteUser(uid: string): Promise<void> {
@@ -597,6 +650,7 @@ function getAuth(options: AuthOptions) {
     verifyIdToken,
     createCustomToken,
     getCustomIdAndRefreshTokens,
+    getIdAndRefreshTokensFromRefreshToken,
     handleTokenRefresh,
     deleteUser,
     setCustomUserClaims,
@@ -623,6 +677,7 @@ function isFirebaseAuthOptions(
 }
 
 export interface FirebaseAuthOptions {
+  credential?: Credential;
   serviceAccount?: ServiceAccount;
   apiKey: string;
   tenantId?: string;
@@ -650,9 +705,11 @@ export function getFirebaseAuth(
   const options = serviceAccount;
 
   return getAuth({
-    credential: options.serviceAccount
-      ? new ServiceAccountCredential(options.serviceAccount)
-      : getApplicationDefault(),
+    credential:
+      options.credential ??
+      (options.serviceAccount
+        ? new ServiceAccountCredential(options.serviceAccount)
+        : getApplicationDefault()),
     apiKey: options.apiKey,
     tenantId: options.tenantId,
     serviceAccountId: options.serviceAccountId,

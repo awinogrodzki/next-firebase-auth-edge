@@ -9,20 +9,19 @@
     "lint": "eslint ."
   },
   "dependencies": {
-    "@types/node": "^22.2.0",
-    "firebase": "^12.1.0",
-    "firebase-admin": "^13.4.0",
-    "next": "^16.1.6",
-    "next-firebase-auth-edge": "1.12.0-canary.1",
-    "react": "^19.1.1",
-    "react-dom": "^19.1.1",
+    "@types/node": "^22.20.5",
+    "firebase": "^13.4.0",
+    "firebase-admin": "^14.5.1",
+    "next": "^16.4.6",
+    "next-firebase-auth-edge": "1.13.0-canary.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "react-loading-hook": "1.1.2",
-    "typescript": "^5.5.4"
+    "typescript": "^5.9.3"
   },
   "devDependencies": {
-    "@eslint/eslintrc": "^3.1.0",
-    "@types/react": "^19.1.9",
-    "eslint": "^9.9.0",
-    "eslint-config-next": "^16.1.6"
+    "@types/react": "^19.3.0",
+    "eslint": "^9.39.5",
+    "eslint-config-next": "^16.4.6"
   }
 }

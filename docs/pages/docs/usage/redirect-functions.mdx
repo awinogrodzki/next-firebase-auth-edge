@@ -84,3 +84,12 @@ redirectToLogin(request, {
   privatePaths: ['/dashboard', /^\/settings\/(\w+)/]
 });
 ```
+
+### Path matching
+
+`publicPaths` and `privatePaths` are matched against both the raw request pathname (as received, e.g. `/settings/%61bc`) and its percent-decoded form (e.g. `/settings/abc`). A single trailing slash is ignored in both forms.
+
+- A request is treated as public only if both the raw and the decoded pathname match one of `publicPaths`.
+- A request is treated as private if either the raw or the decoded pathname matches one of `privatePaths`. A pathname that cannot be decoded is treated as private.
+
+`RegExp` entries are matched independently on every call, so `g` and `y` flags do not carry `lastIndex` between requests.

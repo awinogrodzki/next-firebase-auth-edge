@@ -5,7 +5,12 @@ import type {RequestCookies} from 'next/dist/server/web/spec-extension/cookies';
 import type {NextRequest} from 'next/server';
 import {NextResponse} from 'next/server';
 import {ParsedCookies, VerifiedCookies} from '../../auth/custom-token/index.js';
-import {getFirebaseAuth, TokenSet} from '../../auth/index.js';
+import {
+  AuthError,
+  AuthErrorCode,
+  getFirebaseAuth,
+  TokenSet
+} from '../../auth/index.js';
 import {debug} from '../../debug/index.js';
 import {getCookiesTokens, getRequestCookiesTokens} from '../tokens.js';
 import {getReferer} from '../utils.js';
@@ -34,15 +39,37 @@ export async function appendAuthCookies<Metadata extends object>(
   await authCookies.setAuthHeaders(value, response.headers);
 }
 
+/**
+ * Optional login request header carrying the Firebase refresh token held by the client
+ * (e.g. `user.refreshToken` in Firebase Web SDK). When present, the session is seeded by
+ * exchanging this refresh token instead of minting a service-account-signed custom token.
+ */
+export const REFRESH_TOKEN_HEADER_NAME = 'X-Firebase-Refresh-Token';
+
+const UNAUTHORIZED_USER_ERROR_CODES: AuthErrorCode[] = [
+  AuthErrorCode.TOKEN_REVOKED,
+  AuthErrorCode.USER_DISABLED,
+  AuthErrorCode.USER_NOT_FOUND
+];
+
+function isUnauthorizedUserError(error: unknown): error is AuthError {
+  return (
+    error instanceof AuthError &&
+    UNAUTHORIZED_USER_ERROR_CODES.includes(error.code)
+  );
+}
+
 export async function setAuthCookies<Metadata extends object>(
   headers: Headers,
   options: SetAuthCookiesOptions<Metadata>
 ): Promise<NextResponse> {
-  const {getCustomIdAndRefreshTokens} = getFirebaseAuth({
-    serviceAccount: options.serviceAccount,
-    apiKey: options.apiKey,
-    tenantId: options.tenantId
-  });
+  const {getCustomIdAndRefreshTokens, getIdAndRefreshTokensFromRefreshToken} =
+    getFirebaseAuth({
+      credential: options.credential,
+      serviceAccount: options.serviceAccount,
+      apiKey: options.apiKey,
+      tenantId: options.tenantId
+    });
   const authHeader = options.authorizationHeaderName ?? 'Authorization';
   const token = headers.get(authHeader)?.split(' ')[1] ?? '';
 
@@ -58,24 +85,63 @@ export async function setAuthCookies<Metadata extends object>(
     return response;
   }
 
-  const appCheckToken = headers.get('X-Firebase-AppCheck') ?? undefined;
   const referer = getReferer(headers) ?? '';
+  const clientRefreshToken = headers.get(REFRESH_TOKEN_HEADER_NAME);
 
-  const customTokens = await getCustomIdAndRefreshTokens(token, {
-    appCheckToken,
-    referer,
-    dynamicCustomClaimsKeys: options.dynamicCustomClaimsKeys
-  });
+  let tokens: TokenSet;
 
-  debug('Successfully generated custom tokens');
+  try {
+    if (clientRefreshToken) {
+      tokens = await getIdAndRefreshTokensFromRefreshToken(
+        token,
+        clientRefreshToken,
+        {
+          referer,
+          enableCustomToken: options.enableCustomToken,
+          checkRevoked: options.checkRevoked
+        }
+      );
 
-  const decodedIdToken = mapJwtPayloadToDecodedIdToken(
-    decodeJwt(customTokens.idToken)
-  );
-  const metadata = await getMetadataInternal(
-    {...customTokens, decodedIdToken},
-    options
-  );
+      debug('Successfully exchanged client refresh token');
+    } else {
+      const appCheckToken = headers.get('X-Firebase-AppCheck') ?? undefined;
+      const customTokens = await getCustomIdAndRefreshTokens(token, {
+        appCheckToken,
+        referer,
+        dynamicCustomClaimsKeys: options.dynamicCustomClaimsKeys,
+        checkRevoked: options.checkRevoked
+      });
+
+      debug('Successfully generated custom tokens');
+
+      tokens = {
+        ...customTokens,
+        decodedIdToken: mapJwtPayloadToDecodedIdToken(
+          decodeJwt(customTokens.idToken)
+        )
+      };
+    }
+  } catch (error: unknown) {
+    if (isUnauthorizedUserError(error)) {
+      debug('Could not issue authentication cookies', {code: error.code});
+
+      return new NextResponse(
+        JSON.stringify({
+          success: false,
+          code: error.code,
+          message: error.message
+        }),
+        {
+          status: 401,
+          headers: {'content-type': 'application/json'}
+        }
+      );
+    }
+
+    throw error;
+  }
+
+  const metadata = await getMetadataInternal(tokens, options);
 
   const response = new NextResponse(JSON.stringify({success: true}), {
     status: 200,
@@ -85,7 +151,12 @@ export async function setAuthCookies<Metadata extends object>(
   await appendAuthCookies(
     headers,
     response,
-    {...customTokens, metadata},
+    {
+      idToken: tokens.idToken,
+      refreshToken: tokens.refreshToken,
+      customToken: tokens.customToken,
+      metadata
+    },
     options
   );
 
@@ -152,13 +223,15 @@ export async function verifyApiCookies<Metadata extends object>(
 ): Promise<VerifiedCookies<Metadata>> {
   const tokens = await getCookiesTokens(cookies, options);
   const {verifyAndRefreshExpiredIdToken} = getFirebaseAuth({
+    credential: options.credential,
     serviceAccount: options.serviceAccount,
     apiKey: options.apiKey,
     tenantId: options.tenantId
   });
 
   const verifyTokenResult = await verifyAndRefreshExpiredIdToken(tokens, {
-    referer: headers.referer ?? ''
+    referer: headers.referer ?? '',
+    checkRevoked: options.checkRevoked
   });
 
   const metadata = await getMetadataInternal<Metadata>(
@@ -175,6 +248,7 @@ export async function verifyNextCookies<Metadata extends object>(
   options: SetAuthCookiesOptions<Metadata>
 ): Promise<VerifiedCookies<Metadata>> {
   const {verifyAndRefreshExpiredIdToken} = getFirebaseAuth({
+    credential: options.credential,
     serviceAccount: options.serviceAccount,
     apiKey: options.apiKey,
     tenantId: options.tenantId,
@@ -185,7 +259,8 @@ export async function verifyNextCookies<Metadata extends object>(
   const verifyTokenResult = await verifyAndRefreshExpiredIdToken(tokens, {
     referer,
     enableTokenRefreshOnExpiredKidHeader:
-      options.enableTokenRefreshOnExpiredKidHeader
+      options.enableTokenRefreshOnExpiredKidHeader,
+    checkRevoked: options.checkRevoked
   });
 
   const metadata = await getMetadataInternal<Metadata>(
@@ -202,6 +277,7 @@ export async function refreshNextCookies<Metadata extends object>(
   options: SetAuthCookiesOptions<Metadata>
 ): Promise<VerifiedCookies<Metadata>> {
   const {handleTokenRefresh} = getFirebaseAuth({
+    credential: options.credential,
     serviceAccount: options.serviceAccount,
     apiKey: options.apiKey,
     tenantId: options.tenantId
@@ -282,6 +358,7 @@ export async function refreshNextResponseCookiesWithToken<
   const referer = getReferer(request.headers) ?? '';
 
   const {getCustomIdAndRefreshTokens} = getFirebaseAuth({
+    credential: options.credential,
     serviceAccount: options.serviceAccount,
     apiKey: options.apiKey,
     tenantId: options.tenantId
@@ -290,7 +367,8 @@ export async function refreshNextResponseCookiesWithToken<
   const customTokens = await getCustomIdAndRefreshTokens(idToken, {
     appCheckToken,
     referer,
-    dynamicCustomClaimsKeys: options.dynamicCustomClaimsKeys
+    dynamicCustomClaimsKeys: options.dynamicCustomClaimsKeys,
+    checkRevoked: options.checkRevoked
   });
 
   const decodedIdToken = mapJwtPayloadToDecodedIdToken(
@@ -321,6 +399,7 @@ export async function refreshCookiesWithIdToken<Metadata extends object>(
   const referer = getReferer(headers) ?? '';
 
   const {getCustomIdAndRefreshTokens} = getFirebaseAuth({
+    credential: options.credential,
     serviceAccount: options.serviceAccount,
     apiKey: options.apiKey,
     tenantId: options.tenantId
@@ -329,7 +408,8 @@ export async function refreshCookiesWithIdToken<Metadata extends object>(
   const customTokens = await getCustomIdAndRefreshTokens(idToken, {
     appCheckToken,
     referer,
-    dynamicCustomClaimsKeys: options.dynamicCustomClaimsKeys
+    dynamicCustomClaimsKeys: options.dynamicCustomClaimsKeys,
+    checkRevoked: options.checkRevoked
   });
 
   const decodedIdToken = mapJwtPayloadToDecodedIdToken(

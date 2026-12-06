@@ -4,6 +4,8 @@ To support gradual adoption of the latest Next.js features, `next-firebase-auth-
 
 The `getApiRequestTokens` function works similarly to `getTokens`, but it's specifically for extracting cookie information from the `req` object.
 
+It accepts the same [options](/docs/usage/server-components#required-options) as `getTokens`, including `checkRevoked`. API Routes are often excluded from the `authMiddleware` `matcher`, so consider passing `checkRevoked: true` to verify the token against Firebase and return `null` for disabled users or revoked sessions.
+
 ```tsx
 import { NextApiRequest, NextApiResponse } from "next";
 import { getApiRequestTokens } from "next-firebase-auth-edge";
