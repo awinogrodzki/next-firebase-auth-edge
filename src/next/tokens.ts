@@ -5,8 +5,8 @@ import type {ReadonlyRequestCookies} from 'next/dist/server/web/spec-extension/a
 import type {RequestCookies} from 'next/dist/server/web/spec-extension/cookies';
 import {Credential, ServiceAccount} from '../auth/credential.js';
 import {ParsedCookies} from '../auth/custom-token/index.js';
-import {isInvalidTokenError} from '../auth/error.js';
-import {Tokens} from '../auth/index.js';
+import {AuthError, AuthErrorCode, isInvalidTokenError} from '../auth/error.js';
+import {getFirebaseAuth, Tokens} from '../auth/index.js';
 import {mapJwtPayloadToDecodedIdToken} from '../auth/utils.js';
 import {debug, enableDebugMode} from '../debug/index.js';
 import {CookieParserFactory} from './cookies/parser/CookieParserFactory.js';
@@ -20,6 +20,13 @@ export interface GetTokensOptions extends GetCookiesTokensOptions {
   debug?: boolean;
   enableTokenRefreshOnExpiredKidHeader?: boolean;
   tenantId?: string;
+  /**
+   * If `true`, the ID token is verified using `verifyIdToken` with
+   * `checkRevoked: true` option. Returns `null` if the token is invalid,
+   * the user has been disabled or deleted, or the user's refresh tokens have
+   * been revoked. Requires a network request to Firebase. Defaults to `false`.
+   */
+  checkRevoked?: boolean;
 }
 
 export function validateOptions(options: GetTokensOptions) {
@@ -81,6 +88,67 @@ function mapParsedCookiesToTokens<Metadata extends object>(
   };
 }
 
+const INVALID_ID_TOKEN_ERROR_CODES: AuthErrorCode[] = [
+  AuthErrorCode.TOKEN_REVOKED,
+  AuthErrorCode.USER_DISABLED,
+  AuthErrorCode.USER_NOT_FOUND,
+  AuthErrorCode.TOKEN_EXPIRED,
+  AuthErrorCode.INVALID_SIGNATURE,
+  AuthErrorCode.INVALID_ARGUMENT,
+  AuthErrorCode.NO_KID_IN_HEADER,
+  AuthErrorCode.NO_MATCHING_KID,
+  AuthErrorCode.MISMATCHING_TENANT_ID
+];
+
+function isInvalidIdTokenError(error: unknown): error is AuthError {
+  return (
+    error instanceof AuthError &&
+    INVALID_ID_TOKEN_ERROR_CODES.includes(error.code)
+  );
+}
+
+async function verifyTokens<Metadata extends object>(
+  tokens: Tokens<Metadata>,
+  options: GetTokensOptions
+): Promise<Tokens<Metadata> | null> {
+  const {verifyIdToken} = getFirebaseAuth({
+    credential: options.credential,
+    serviceAccount: options.serviceAccount,
+    apiKey: options.apiKey,
+    tenantId: options.tenantId
+  });
+
+  try {
+    const decodedToken = await verifyIdToken(tokens.token, {
+      checkRevoked: true
+    });
+
+    return {...tokens, decodedToken};
+  } catch (error: unknown) {
+    if (isInvalidIdTokenError(error)) {
+      debug('ID token extracted from cookies failed verification', {
+        code: error.code
+      });
+      return null;
+    }
+
+    throw error;
+  }
+}
+
+async function getTokensFromParsedCookies<Metadata extends object>(
+  parsedCookies: ParsedCookies<Metadata>,
+  options: GetTokensOptions
+): Promise<Tokens<Metadata> | null> {
+  const tokens = mapParsedCookiesToTokens(parsedCookies);
+
+  if (!tokens || !options.checkRevoked) {
+    return tokens;
+  }
+
+  return verifyTokens(tokens, options);
+}
+
 export async function getTokens<Metadata extends object>(
   cookies: RequestCookies | ReadonlyRequestCookies,
   options: GetTokensOptions
@@ -97,7 +165,7 @@ export async function getTokens<Metadata extends object>(
     const tokens = await getRequestCookiesTokens<Metadata>(cookies, options);
     debug('getTokens: Tokens successfully extracted from cookies');
 
-    return mapParsedCookiesToTokens(tokens);
+    return await getTokensFromParsedCookies(tokens, options);
   } catch (error: unknown) {
     if (isInvalidTokenError(error)) {
       debug(
@@ -131,7 +199,7 @@ export async function getApiRequestTokens<Metadata extends object>(
   try {
     const tokens = await getCookiesTokens<Metadata>(request.cookies, options);
 
-    return mapParsedCookiesToTokens(tokens);
+    return await getTokensFromParsedCookies(tokens, options);
   } catch (error: unknown) {
     if (isInvalidTokenError(error)) {
       return null;
@@ -152,7 +220,7 @@ export async function getTokensFromObject<Metadata extends object>(
   try {
     const tokens = await getCookiesTokens<Metadata>(cookies, options);
 
-    return mapParsedCookiesToTokens(tokens);
+    return await getTokensFromParsedCookies(tokens, options);
   } catch (error: unknown) {
     if (isInvalidTokenError(error)) {
       return null;

@@ -55,7 +55,7 @@ export default async function ServerComponentExample() {
 
 ### How `getTokens` validates credentials
 
-To keep Server Components fast, `getTokens` does not make any network requests. It relies on [Authentication Middleware](/docs/usage/middleware) to verify and refresh the credentials before the request reaches your Server Component. `getTokens` only:
+To keep Server Components fast, `getTokens` does not make any network requests by default. It relies on [Authentication Middleware](/docs/usage/middleware) to verify and refresh the credentials before the request reaches your Server Component. `getTokens` only:
 
 1. Verifies the cookie signature using `cookieSignatureKeys`, ensuring the cookie was issued by `authMiddleware`
 2. Checks the expiration time (`exp` claim) of the ID token stored in the cookie and returns `null` if the token has expired
@@ -63,13 +63,20 @@ To keep Server Components fast, `getTokens` does not make any network requests. 
 As a consequence:
 
 - `authMiddleware` should run for **every** request that reads the credentials using `getTokens`, including pages that invoke [Server Actions](https://nextjs.org/docs/app/building-your-application/data-fetching/server-actions-and-mutations). Make sure your middleware `matcher` covers those routes. ID tokens are valid for one hour, so if `authMiddleware` does not run for a request, `getTokens` will return `null` once the token stored in the cookie expires, even though the user is still signed in.
-- `getTokens` does not check whether the token has been revoked (e.g. because the user was disabled, deleted or changed their password). `authMiddleware` performs that check only if you pass `checkRevoked: true` option. For sensitive operations, you can verify the token explicitly using `verifyIdToken` from [getFirebaseAuth](/docs/usage/advanced-usage):
+- By default, `getTokens` does not check whether the token has been revoked (e.g. because the user was disabled, deleted or changed their password). `authMiddleware` performs that check only if you pass `checkRevoked: true` option.
+
+### Verifying the token with `checkRevoked`
+
+Set `checkRevoked: true` to verify the ID token against Firebase on each `getTokens` call. The token signature and claims are verified using `verifyIdToken`, and `getTokens` returns `null` if the user has been disabled or deleted, or if the user's sessions have been revoked. This is useful for routes that are not covered by `authMiddleware` `matcher` (e.g. API Route Handlers) or for sensitive operations.
 
 ```tsx
-const {verifyIdToken} = getFirebaseAuth({serviceAccount, apiKey});
-
-await verifyIdToken(tokens.token, {checkRevoked: true});
+const tokens = await getTokens(await cookies(), {
+  ...authConfig,
+  checkRevoked: true
+});
 ```
+
+Keep in mind that this option makes a request to Firebase on every call, so it is slower than the default behaviour. Unexpected errors (e.g. network or credential errors) are thrown.
 
 ### Required Options
 
@@ -86,6 +93,7 @@ await verifyIdToken(tokens.token, {checkRevoked: true});
 | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | credential | **Optional** `Credential`. A custom [Credential](/docs/usage/workload-identity-federation#the-credential-interface) implementation used to authorize requests to Google APIs. Takes precedence over `serviceAccount`. Useful with [Workload Identity Federation](/docs/usage/workload-identity-federation). |
 | tenantId   | **Optional** `string`. Specify this if your project supports [multi-tenancy](https://cloud.google.com/identity-platform/docs/multi-tenancy-authentication).                                                                                                                         |
+| checkRevoked | **Optional** `boolean`, defaults to `false`. If `true`, verifies the ID token using `verifyIdToken` and returns `null` for invalid tokens, disabled or deleted users, and revoked sessions. Makes a request to Firebase on every call. See [Verifying the token with `checkRevoked`](#verifying-the-token-with-checkrevoked). |
 
 ### Metadata
 
