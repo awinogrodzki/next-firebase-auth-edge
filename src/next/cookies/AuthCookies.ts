@@ -48,13 +48,23 @@ export class AuthCookies<Metadata extends object> {
     );
   }
 
+  private shouldClearMetadataCookie(cookies: Cookie[]) {
+    const metadataCookieName = `${this.options.cookieName}.metadata`;
+
+    return (
+      Boolean(this.options.enableMultipleCookies) &&
+      Boolean(this.provider.get(metadataCookieName)) &&
+      !cookies.some((cookie) => cookie.name === metadataCookieName)
+    );
+  }
+
   private shouldClearSingleCookie() {
     const hasSingleCookie = Boolean(this.provider.get(this.options.cookieName));
 
     return this.options.enableMultipleCookies && hasSingleCookie;
   }
 
-  private clearUnusedCookies(setter: CookieSetter) {
+  private clearUnusedCookies(setter: CookieSetter, cookies: Cookie[]) {
     if (this.shouldClearMultipleCookies()) {
       const expiration = new MultipleCookieExpiration(
         this.options.cookieName,
@@ -69,6 +79,15 @@ export class AuthCookies<Metadata extends object> {
       );
 
       expiration.expireCustomCookie(this.options.cookieSerializeOptions);
+    }
+
+    if (this.shouldClearMetadataCookie(cookies)) {
+      const expiration = new MultipleCookieExpiration(
+        this.options.cookieName,
+        setter
+      );
+
+      expiration.expireMetadataCookie(this.options.cookieSerializeOptions);
     }
 
     if (this.shouldClearSingleCookie()) {
@@ -104,7 +123,7 @@ export class AuthCookies<Metadata extends object> {
     const cookies = await this.getCookies(value);
     const setter = CookieSetterFactory.fromRequestCookies(requestCookies);
 
-    this.clearUnusedCookies(setter);
+    this.clearUnusedCookies(setter, cookies);
     setter.setCookies(cookies, this.options.cookieSerializeOptions);
   }
 
@@ -115,7 +134,7 @@ export class AuthCookies<Metadata extends object> {
     const cookies = await this.getCookies(value);
     const setter = CookieSetterFactory.fromHeaders(headers);
 
-    this.clearUnusedCookies(setter);
+    this.clearUnusedCookies(setter, cookies);
     setter.setCookies(cookies, this.options.cookieSerializeOptions);
   }
 
@@ -126,7 +145,7 @@ export class AuthCookies<Metadata extends object> {
     const cookies = await this.getCookies(value);
     const setter = new NextApiResponseCookieSetter(response);
 
-    this.clearUnusedCookies(setter);
+    this.clearUnusedCookies(setter, cookies);
     setter.setCookies(cookies, this.options.cookieSerializeOptions);
   }
 }
