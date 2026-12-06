@@ -1,6 +1,6 @@
 import {decodeJwt} from 'jose';
 import type {Credential, FirebaseAccessToken} from './credential.js';
-import {getFirebaseAuth} from './index.js';
+import {createAnonymousAccount, getFirebaseAuth} from './index.js';
 
 const SERVICE_ACCOUNT_EMAIL =
   'workload-identity@test-project.iam.gserviceaccount.com';
@@ -97,5 +97,83 @@ describe('getFirebaseAuth', () => {
 
     expect(getAccessToken).toHaveBeenCalled();
     expect(fetchMock.mock.calls[0][0]).toBe(SIGN_BLOB_URL);
+  });
+});
+
+describe('createAnonymousAccount', () => {
+  const actualFetch = global.fetch;
+  const actualEmulatorHost = process.env.FIREBASE_AUTH_EMULATOR_HOST;
+  let fetchMock: jest.Mock;
+
+  beforeEach(() => {
+    fetchMock = jest.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            idToken: 'ID_TOKEN',
+            refreshToken: 'REFRESH_TOKEN',
+            localId: 'LOCAL_ID'
+          })
+        )
+    );
+    global.fetch = fetchMock as typeof fetch;
+    delete process.env.FIREBASE_AUTH_EMULATOR_HOST;
+  });
+
+  afterEach(() => {
+    global.fetch = actualFetch;
+
+    if (actualEmulatorHost === undefined) {
+      delete process.env.FIREBASE_AUTH_EMULATOR_HOST;
+    } else {
+      process.env.FIREBASE_AUTH_EMULATOR_HOST = actualEmulatorHost;
+    }
+  });
+
+  it('calls the production sign up endpoint when emulator is not configured', async () => {
+    const tokens = await createAnonymousAccount('API_KEY');
+
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      'https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=API_KEY'
+    );
+    expect(tokens).toEqual({
+      idToken: 'ID_TOKEN',
+      refreshToken: 'REFRESH_TOKEN',
+      localId: 'LOCAL_ID'
+    });
+  });
+
+  it('calls the emulator sign up endpoint when FIREBASE_AUTH_EMULATOR_HOST is set', async () => {
+    process.env.FIREBASE_AUTH_EMULATOR_HOST = '127.0.0.1:9099';
+
+    await createAnonymousAccount('API_KEY');
+
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      'http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signUp?key=API_KEY'
+    );
+  });
+
+  it('does not prepend protocol when FIREBASE_AUTH_EMULATOR_HOST already includes it', async () => {
+    process.env.FIREBASE_AUTH_EMULATOR_HOST = 'http://localhost:9099';
+
+    await createAnonymousAccount('API_KEY');
+
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      'http://localhost:9099/identitytoolkit.googleapis.com/v1/accounts:signUp?key=API_KEY'
+    );
+  });
+
+  it('throws a descriptive error when sign up request fails', async () => {
+    fetchMock.mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify({error: {code: 400, message: 'API_KEY_INVALID'}}),
+          {status: 400}
+        )
+    );
+
+    await expect(createAnonymousAccount('API_KEY')).rejects.toThrow(
+      'Problem creating an anonymous account'
+    );
   });
 });
